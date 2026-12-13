@@ -55,6 +55,8 @@ let managedHarnessNames = ["claude-code", "codex", "pi"]
 func managedHarnessRegistry(binary: @escaping (String) -> String?, environment: @escaping () -> [String: String]) -> [String: HarnessRegistration] {
     [
         "claude-code": HarnessRegistration(isAvailable: { binary("claude") != nil }, make: { context in ClaudeCodeAdapter(context: context, executable: binary("claude") ?? "claude", environment: environment()) }),
+        "codex": HarnessRegistration(isAvailable: { binary("codex") != nil }, make: { context in CodexAdapter(context: context, executable: binary("codex") ?? "codex", environment: environment()) }),
+        "pi": HarnessRegistration(isAvailable: { binary("pi") != nil }, make: { context in PiAdapter(context: context, executable: binary("pi") ?? "pi", environment: environment()) }),
     ]
 }
 
@@ -67,12 +69,15 @@ func clipped(_ text: String, _ limit: Int = 16_000) -> String { text.count > lim
 
 /// A child process in its own process group, so an interrupt reaches everything it started.
 /// `onExit` runs once, after stdout and stderr are drained and the process has been reaped.
+/// With `keepInputOpen`, stdin stays open after `input` for `writeInput`, as long-lived JSON-RPC harnesses need.
 final class ManagedProcess {
     let pid: pid_t
     private let lock = NSLock()
     private var exited = false
+    private let inputQueue = DispatchQueue(label: "studio.agentislands.managed-input")
+    private var inputDescriptor: Int32 = -1
 
-    init(executable: String, arguments: [String], directory: String, environment: [String: String], input: Data, onLine: @escaping (Data) -> Void, onStderr: @escaping (Data) -> Void, onExit: @escaping (Int32) -> Void) throws {
+    init(executable: String, arguments: [String], directory: String, environment: [String: String], input: Data, keepInputOpen: Bool = false, onLine: @escaping (Data) -> Void, onStderr: @escaping (Data) -> Void, onExit: @escaping (Int32) -> Void) throws {
         var stdin: [Int32] = [0, 0], stdout: [Int32] = [0, 0], stderr: [Int32] = [0, 0]
         guard pipe(&stdin) == 0 else { throw ManagedSessionError(code: "internal", message: "The harness could not be started.") }
         guard pipe(&stdout) == 0 else { close(stdin[0]); close(stdin[1]); throw ManagedSessionError(code: "internal", message: "The harness could not be started.") }
@@ -105,18 +110,11 @@ final class ManagedProcess {
         pid = child
         let group = DispatchGroup(), writer = stdin[1], out = stdout[0], err = stderr[0]
         var exitCode: Int32 = 0
-        DispatchQueue.global(qos: .utility).async {
-            input.withUnsafeBytes { bytes in
-                var offset = 0
-                while offset < bytes.count {
-                    let n = write(writer, bytes.baseAddress! + offset, bytes.count - offset)
-                    if n < 0 && errno == EINTR { continue }
-                    if n <= 0 { break }
-                    offset += n
-                }
-            }
-            close(writer)
-        }
+        // A harness that dies mid-write must surface as its exit code, not as SIGPIPE in the app.
+        _ = fcntl(writer, F_SETNOSIGPIPE, 1)
+        inputDescriptor = writer
+        writeInput(input)
+        if !keepInputOpen { closeInput() }
         for (fd, handler) in [(out, onLine), (err, onStderr)] {
             group.enter()
             DispatchQueue.global(qos: .utility).async { ManagedProcess.readLines(fd, handler); group.leave() }
@@ -130,11 +128,34 @@ final class ManagedProcess {
         }
         group.notify(queue: .global(qos: .utility)) { [weak self] in
             self?.lock.lock(); self?.exited = true; self?.lock.unlock()
+            self?.closeInput()
             onExit(exitCode)
         }
     }
 
     var isRunning: Bool { lock.lock(); defer { lock.unlock() }; return !exited }
+
+    /// Queues bytes for the child's stdin, in order; dropped once stdin is closed.
+    func writeInput(_ data: Data) {
+        inputQueue.async { [self] in
+            guard inputDescriptor >= 0 else { return }
+            data.withUnsafeBytes { bytes in
+                var offset = 0
+                while offset < bytes.count {
+                    let n = write(inputDescriptor, bytes.baseAddress! + offset, bytes.count - offset)
+                    if n < 0 && errno == EINTR { continue }
+                    if n <= 0 { break }
+                    offset += n
+                }
+            }
+        }
+    }
+
+    func closeInput() {
+        inputQueue.async { [self] in
+            if inputDescriptor >= 0 { close(inputDescriptor); inputDescriptor = -1 }
+        }
+    }
 
     /// Signals the whole process group the harness leads.
     func signalGroup(_ signal: Int32) { if isRunning { kill(-pid, signal) } }

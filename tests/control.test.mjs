@@ -39,7 +39,7 @@ const failsWith=(reply,code)=>{assert.equal(reply.ok,false,JSON.stringify(reply)
 
 let server;
 try{
-  execFileSync('swiftc',['-swift-version','5','native/ManagedSession.swift','native/Control.swift','tests/ControlServerMain.swift','-o',binary,'-lsqlite3'],{stdio:'pipe'});
+  execFileSync('swiftc',['-swift-version','5','native/ManagedSession.swift','native/CodexAdapter.swift','native/PiAdapter.swift','native/Control.swift','tests/ControlServerMain.swift','-o',binary,'-lsqlite3'],{stdio:'pipe'});
   server=await startServer();
   assert.equal(statSync(dir).mode&0o777,0o700,'control directory is private');
   assert.equal(statSync(join(dir,'control.sock')).mode&0o777,0o600,'control socket is private');
