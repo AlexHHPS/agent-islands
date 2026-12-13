@@ -1402,7 +1402,10 @@ extension AppDelegate {
         var environment = ProcessInfo.processInfo.environment; environment["PATH"] = resolved
         do {
             let store = try ManagedSessionStore(path: support.appendingPathComponent("managed-sessions.sqlite").path)
-            let controller = ManagedSessionController(store: store, registry: managedHarnessRegistry(binary: { found[$0] }, environment: { environment }))
+            let controller = ManagedSessionController(store: store, registry: managedHarnessRegistry(binary: { name in
+                // Harnesses outside the launch scan (pi) are looked up on demand, so one installed later is found without a relaunch.
+                found[name] ?? resolved.split(separator: ":").map { String($0) + "/" + name }.first { FileManager.default.isExecutableFile(atPath: $0) }
+            }, environment: { environment }))
             controller.onChange = { [weak self] in DispatchQueue.main.async { self?.publish() } }
             let server = ControlServer(directory: support.appendingPathComponent("control", isDirectory: true).path, controller: controller)
             try server.start()
