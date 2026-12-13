@@ -1,4 +1,3 @@
-export const STATES=['queued','preparing','implementing','validating','ready_for_review','failed','cancelled','blocked'];
 export const ACTIVE_STATES=['preparing','implementing','validating'];
 export const TERMINAL_STATES=['ready_for_review','failed','cancelled'];
 export const NOTIFY_STATES=['ready_for_review','failed','blocked'];

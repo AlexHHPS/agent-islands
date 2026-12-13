@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {STATES,canTransition,assertTransition} from '../factory/server/states.mjs';
+import {canTransition,assertTransition} from '../factory/server/states.mjs';
 import {validateJobBody} from '../factory/server/validate.mjs';
 import {isSafeArtifactPath,recipeCommand} from '../factory/server/artifacts.mjs';
 
@@ -7,6 +7,7 @@ const valid=[['queued','preparing'],['queued','cancelled'],['preparing','impleme
 for(const [from,to] of valid)assert(canTransition(from,to),`${from} -> ${to} must be allowed`);
 const invalid=[['queued','implementing'],['queued','ready_for_review'],['preparing','validating'],['implementing','ready_for_review'],['ready_for_review','queued'],['failed','preparing'],['cancelled','queued'],['blocked','implementing'],['validating','queued']];
 for(const [from,to] of invalid)assert(!canTransition(from,to),`${from} -> ${to} must be rejected`);
+const STATES=['queued','preparing','implementing','validating','ready_for_review','failed','cancelled','blocked'];
 for(const terminal of ['ready_for_review','failed','cancelled'])assert(STATES.every(to=>!canTransition(terminal,to)),`${terminal} is terminal`);
 assert.throws(()=>assertTransition('queued','validating'),{code:'invalid_transition'});
 
