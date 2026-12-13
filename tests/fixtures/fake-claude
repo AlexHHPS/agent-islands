@@ -1,0 +1,29 @@
+#!/usr/bin/env node
+// Stands in for `claude -p --output-format stream-json`: records its argv, then replays a short turn.
+const {appendFileSync,existsSync,writeFileSync,readFileSync}=require('node:fs');
+const {spawn}=require('node:child_process');
+const {join}=require('node:path');
+const args=process.argv.slice(2),state=process.env.FAKE_CLAUDE_STATE;
+const value=flag=>{const i=args.indexOf(flag);return i<0?undefined:args[i+1]};
+const prompt=readFileSync(0,'utf8');
+appendFileSync(join(state,'calls.jsonl'),JSON.stringify({args,cwd:process.cwd(),prompt})+'\n');
+const out=event=>process.stdout.write(JSON.stringify(event)+'\n');
+const known=join(state,'sessions.json'),sessions=existsSync(known)?JSON.parse(readFileSync(known,'utf8')):[];
+const resume=value('--resume'),id=resume??value('--session-id');
+if(resume&&!sessions.includes(resume)){process.stderr.write('No conversation found with session ID: '+resume+'\n');process.exit(1)}
+if(!resume){sessions.push(id);writeFileSync(known,JSON.stringify(sessions))}
+out({type:'system',subtype:'init',session_id:id,cwd:process.cwd()});
+if(prompt.includes('FAIL')){process.stderr.write('fake failure\n');process.exit(3)}
+if(prompt.includes('SLOW')){
+  // Ignores SIGINT so the interrupt has to escalate; the child proves the whole group is signalled.
+  process.on('SIGINT',()=>{});
+  const child=spawn('sleep',['120'],{stdio:'ignore'});
+  writeFileSync(join(state,'child.pid'),String(child.pid));
+  out({type:'assistant',session_id:id,message:{content:[{type:'text',text:'working'}]}});
+  setInterval(()=>{},1000);
+} else {
+  out({type:'assistant',session_id:id,message:{content:[{type:'text',text:'echo: '+prompt}]}});
+  out({type:'assistant',session_id:id,message:{content:[{type:'tool_use',id:'t1',name:'Read',input:{file_path:'README.md'}}]}});
+  out({type:'user',session_id:id,message:{content:[{type:'tool_result',tool_use_id:'t1',content:'file contents'}]}});
+  out({type:'result',subtype:'success',is_error:false,result:'done: '+prompt,session_id:id,num_turns:1,duration_ms:5,total_cost_usd:0,usage:{input_tokens:3,output_tokens:2}});
+}
