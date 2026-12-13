@@ -21,8 +21,21 @@ _poller: Optional[asyncio.Task] = None
 
 
 def _session(name: str) -> str:
-    from gateway.session_context import get_session_env
-    return get_session_env(name, "") or ""
+    """The value this turn bound, "" when none was: never the process environment."""
+    from gateway.session_context import bound_session_env
+    return bound_session_env(name) or ""
+
+
+def _surface() -> str:
+    """A gateway platform, or the source a local client's session bound; "" (refused) for a cron run, a
+    delegated child, a context with nothing bound, or a platform other than Telegram."""
+    from agent.delegation_context import is_delegated_child_context
+    if _session("HERMES_CRON_SESSION") == "1" or is_delegated_child_context():
+        return ""
+    platform = _session("HERMES_SESSION_PLATFORM")
+    if platform:
+        return platform if platform == "telegram" else ""
+    return _session("HERMES_SESSION_SOURCE")
 
 
 def _allowed_users() -> str:
@@ -32,10 +45,7 @@ def _allowed_users() -> str:
 
 def tool_caller() -> Caller:
     """The calling turn's identity. ACTOR_ID is who asked this turn (empty when nobody in particular)."""
-    surface = _session("HERMES_SESSION_PLATFORM") or _session("HERMES_SESSION_SOURCE") or "cli"
-    if _session("HERMES_CRON_SESSION") == "1":
-        surface = "cron"
-    return Caller(surface=surface, sender_id=_session("HERMES_SESSION_ACTOR_ID"),
+    return Caller(surface=_surface(), sender_id=_session("HERMES_SESSION_ACTOR_ID"),
                   message_id=_session("HERMES_SESSION_MESSAGE_ID"), chat_id=_session("HERMES_SESSION_CHAT_ID"),
                   session_id=_session("HERMES_SESSION_ID"))
 

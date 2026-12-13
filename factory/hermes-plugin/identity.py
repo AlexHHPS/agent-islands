@@ -3,8 +3,10 @@ from __future__ import annotations
 
 from typing import Mapping, Optional
 
-# Local surfaces are the owner's own machine (CLI, TUI, Desktop, gateway-owned local sessions).
-LOCAL_SURFACES = frozenset({"cli", "tui", "desktop", "local"})
+# Session sources Hermes binds for the owner's own local clients: the classic CLI ("cli"), finite
+# "hermes chat -q"/"-z" runs ("oneshot"), the TUI ("tui") and the Desktop ("gui"/"desktop"). "local" is
+# not one: the gateway also names a Telegram chat's detached conversation with it.
+LOCAL_SURFACES = frozenset({"cli", "oneshot", "tui", "gui", "desktop"})
 LOCAL_PRINCIPAL = "owner"
 
 

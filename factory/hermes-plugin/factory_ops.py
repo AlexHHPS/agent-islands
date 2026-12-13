@@ -42,10 +42,13 @@ class Gate:
 
 
 def idempotency_key(caller: Caller, body: Mapping[str, Any]) -> tuple[str, str]:
-    """``(key, source_message_id)`` with key ``<channel>:<source_message_id>``. A surface without a
+    """``(key, source_message_id)`` with key ``<channel>:<source_message_id>``. Telegram message ids are
+    unique per chat only, so its source_message_id is ``<chat_id>:<message_id>``. A surface without a
     message id (the local CLI) uses its session id plus a digest of the request."""
     channel = identity.channel_for(caller.surface) or "unknown"
     message_id = caller.message_id.strip()
+    if message_id and channel == "telegram":
+        message_id = f"{caller.chat_id.strip()}:{message_id}"
     if not message_id:
         digest = hashlib.sha256(json.dumps(body, sort_keys=True).encode("utf-8")).hexdigest()[:16]
         message_id = f"{caller.session_id}-{digest}" if caller.session_id else digest
@@ -58,6 +61,10 @@ def _artifacts(count: int) -> str:
 
 def _label(state: object) -> str:
     return str(state or "unknown").replace("_", " ")
+
+
+def _cancel(job_id: str) -> dict[str, Any]:
+    return client.request("POST", client.job_path(job_id, "/cancel"), timeout=client.CANCEL_TIMEOUT_S)["job"]
 
 
 def _error_json(code: str, message: str) -> str:
@@ -98,17 +105,21 @@ class FactoryOps:
                 "source": {"channel": identity.channel_for(caller.surface), "source_message_id": source_message_id,
                            "principal": principal},
                 "idempotency_key": key}
-        job = client.request("POST", "/v1/jobs", body).get("job") or {}
+        status, data = client.request_status("POST", "/v1/jobs", body)
+        job = data.get("job") or {}
         if caller.surface == "telegram" and caller.chat_id and job.get("id"):
             self._remember_origin(str(job["id"]), caller.chat_id)
-        return {"job": job}
+        if status == 201:
+            return {"job": job}
+        return {"job": job, "already_created": True,
+                "message": f"This message already created {job.get('id')}; another job needs a new message."}
 
     def job_get(self, caller: Caller, job_id: str) -> str:
         return self._job_tool(caller, job_id, lambda: {"job": client.request("GET", client.job_path(job_id))["job"]})
 
     def job_cancel(self, caller: Caller, job_id: str) -> str:
         return self._job_tool(caller, job_id,
-                              lambda: {"job": client.request("POST", client.job_path(job_id, "/cancel"))["job"]})
+                              lambda: {"job": _cancel(job_id)})
 
     def artifact_list(self, caller: Caller, job_id: str) -> str:
         return self._job_tool(caller, job_id, lambda: {
@@ -147,8 +158,7 @@ class FactoryOps:
 
     def cancel_text(self, caller: Caller, raw_args: str) -> str:
         def run(job_id: str) -> str:
-            job = client.request("POST", client.job_path(job_id, "/cancel"))["job"]
-            return f"{job_id} is now {_label(job.get('state'))}."
+            return f"{job_id} is now {_label(_cancel(job_id).get('state'))}."
         return self._job_command(caller, raw_args, "cancel", run)
 
     def artifacts_text(self, caller: Caller, raw_args: str) -> str:

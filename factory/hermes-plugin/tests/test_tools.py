@@ -20,8 +20,8 @@ def test_telegram_job_create_uses_sender_identity_and_message_key(ctx, factory, 
     result = call(ctx, "job_create", {**CREATE, "principal": "mallory"})
     body = factory.requests[-1]["body"]
     assert result["job"]["id"] == "JOB-1"
-    assert body["idempotency_key"] == "telegram:42"
-    assert body["source"] == {"channel": "telegram", "source_message_id": "42", "principal": "owner"}
+    assert body["idempotency_key"] == "telegram:5005:42"  # F3: message ids are unique per chat only
+    assert body["source"] == {"channel": "telegram", "source_message_id": "5005:42", "principal": "owner"}
     assert body["execution"] == {"implementer": "claude-code"}
     assert body["base_commit"] is None
     assert ctx.state.get("origins") == {"JOB-1": "5005"}
@@ -84,4 +84,32 @@ def test_read_tools_return_factory_data(ctx, factory, hermes):
     assert call(ctx, "project_list")["projects"][0]["id"] == "factory-demo"
     assert call(ctx, "job_get", {"job_id": "JOB-1"})["job"]["state"] == "queued"
     assert call(ctx, "artifact_list", {"job_id": "JOB-1"})["artifacts"][0]["path"] == "manifest.json"
+    assert call(ctx, "job_cancel", {"job_id": "JOB-1"})["job"]["state"] == "cancelled"
+
+
+def test_same_message_id_in_two_chats_is_two_jobs(ctx, factory, hermes):
+    hermes.telegram_turn(OWNER_ID, message_id="7", chat_id="5005")
+    first = call(ctx, "job_create", CREATE)
+    hermes.telegram_turn(OWNER_ID, message_id="7", chat_id="6006")
+    second = call(ctx, "job_create", CREATE)
+    assert first["job"]["id"] != second["job"]["id"] and factory.job_rows() == 2
+    assert "already_created" not in second
+
+
+def test_a_repeated_message_says_it_already_created_that_job(ctx, factory, hermes):
+    hermes.telegram_turn(OWNER_ID, message_id="45", chat_id="5005")
+    first = call(ctx, "job_create", CREATE)
+    second = call(ctx, "job_create", {**CREATE, "title": "Add mul"})
+    assert set(first) == {"job"}
+    assert second["already_created"] is True and second["job"]["id"] == first["job"]["id"]
+    assert second["message"] == "This message already created JOB-1; another job needs a new message."
+    assert factory.job_rows() == 1
+
+
+def test_cancel_waits_longer_than_other_requests(ctx, factory, hermes, plugin, monkeypatch):
+    monkeypatch.setattr(plugin.client, "TIMEOUT_S", 0.2)
+    hermes.cli_turn()
+    call(ctx, "job_create", CREATE)
+    factory.delays = {"/v1/jobs/JOB-1": 0.6, "/v1/jobs/JOB-1/cancel": 0.6}
+    assert call(ctx, "job_get", {"job_id": "JOB-1"})["error"]["code"] == "factory_unreachable"
     assert call(ctx, "job_cancel", {"job_id": "JOB-1"})["job"]["state"] == "cancelled"
