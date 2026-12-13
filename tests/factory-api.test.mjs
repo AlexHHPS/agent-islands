@@ -50,8 +50,8 @@ try{
  assert.equal(start.harness,'claude-code');assert.equal(start.jobId,id);assert.deepEqual(start.allowedTools,['Read','Edit','Write','Bash(node --test*)']);
  assert(start.projectRoot.startsWith(join(home,'workspaces',id)),'the session runs in the job worktree, never the registry repo');
 
- const all=(await api('GET',`/v1/jobs/${id}/events`)).body.events;
- assert(all.length>=4);assert.deepEqual(all.map(e=>e.seq),all.map((_,i)=>i+1));
+ const all=await waitFor(async()=>{const e=(await api('GET',`/v1/jobs/${id}/events`)).body.events;return e.length>=4&&e},'the first four events');
+ assert.deepEqual(all.map(e=>e.seq),all.map((_,i)=>i+1));
  assert.equal(all[0].type,'created');
  const page=(await api('GET',`/v1/jobs/${id}/events?after=2`)).body.events;
  assert.deepEqual(page.map(e=>e.seq),all.slice(2).map(e=>e.seq),'after= returns only later events');
