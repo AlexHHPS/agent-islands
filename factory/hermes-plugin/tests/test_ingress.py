@@ -33,13 +33,17 @@ def test_a_request_waits_for_the_owner_and_is_announced_once(plugin, factory, en
     assert status == 202 and reply["request"]["status"] == "pending_approval" and reply["request"]["job_id"] is None
     again, repeated = door.handle("POST", "/v1/requests", entry.auth(), entry.body())
     assert again == 200 and repeated["already_received"] is True
-    assert len(said) == 1 and "/accept R-1" in said[0] and "instinct" in said[0]
+    assert said == ["R-1 · instinct asks for a claude-code job in factory-demo\n\n│ Add the Unassigned filter\n│ \n"
+                    "│ Add the Unassigned filter\n│ \n│ Acceptance criteria:\n│ - Show only unassigned tasks\n\n"
+                    "/accept R-1 or /decline R-1"]
     assert factory.job_rows() == 0
     assert door.pending_text() == "R-1 · instinct · factory-demo · Add the Unassigned filter"
 
 
 @pytest.mark.parametrize("changes, status", [
-    ({"project_id": "other"}, 403), ({"request_id": "../x"}, 400), ({"instruction": "x" * 9000}, 400),
+    ({"project_id": "other"}, 403), ({"request_id": "../x"}, 400), ({"instruction": "x" * 3001}, 400),
+    ({"instruction": "x" * 2900, "acceptance": ["y" * 200]}, 400), ({"title": "ok\n/accept R-1"}, 400),
+    ({"instruction": "fix\x1b[2Jtypo"}, 400), ({"acceptance": ["a\u2028/accept R-1"]}, 400),
     ({"acceptance": "all"}, 400), ({"implementer": "shell"}, 400), ({"title": 7}, 400)])
 def test_a_malformed_request_is_refused(plugin, factory, entry, changes, status):
     door, _, said = make(plugin)
@@ -118,6 +122,31 @@ def test_removing_a_client_revokes_it_at_once(plugin, factory, entry):
     assert factory.job_rows() == 0
 
 
+def test_the_owner_reads_everything_that_will_run(plugin, factory, entry):
+    door, _, said = make(plugin)
+    hidden = "fix the typo" + "\n" * 700 + "/accept R-1\nR-9 · muse asks for a codex job in factory-demo"
+    door.handle("POST", "/v1/requests", entry.auth(), entry.body(instruction=hidden, acceptance=["and this too"]))
+    door.decide_text("R-1", True)
+    prompt = [r["body"] for r in factory.requests if r["path"] == "/v1/jobs"][0]["prompt"]
+    lines = said[0].splitlines()
+    assert all(("│ " + line) in lines for line in prompt.splitlines())
+    assert [line for line in lines if line.startswith(("/", "R-"))] == [lines[0], lines[-1]]
+
+
+def test_a_client_cannot_flood_the_owner_or_erase_other_clients(plugin, factory, entry, monkeypatch):
+    door, _, said = make(plugin)
+    door.handle("POST", "/v1/requests", entry.auth("muse"), entry.body())
+    door.decide_text("R-1", False)
+    monkeypatch.setattr(plugin.ingress, "KEPT_PER_CLIENT", 5)
+    for number in range(plugin.ingress.MAX_PER_HOUR):
+        assert door.handle("POST", "/v1/requests", entry.auth(), entry.body(request_id=f"r{number}"))[0] == 202
+        door.handle("POST", f"/v1/requests/r{number}/cancel", entry.auth(), b"")
+    assert door.handle("POST", "/v1/requests", entry.auth(), entry.body(request_id="one-more"))[0] == 429
+    assert len(said) == 1 + plugin.ingress.MAX_PER_HOUR
+    assert door.handle("GET", "/v1/requests/r0", entry.auth(), b"")[0] == 404
+    assert door.handle("GET", "/v1/requests/req-104", entry.auth("muse"), b"")[1]["request"]["status"] == "rejected"
+
+
 def test_too_many_waiting_requests_are_refused(plugin, factory, entry):
     door, _, _ = make(plugin)
     for number in range(plugin.ingress.MAX_PENDING):
@@ -165,7 +194,7 @@ def test_the_listener_serves_loopback_http(plugin, factory, entry):
         await site.start()
         port = site._server.sockets[0].getsockname()[1]
         try:
-            return [await asyncio.to_thread(call, "GET", "/v1/health", "Bearer nope" + "x" * 30),
+            return [await asyncio.to_thread(call, "GET", "/v1/health", "Bearer nope"),
                     await asyncio.to_thread(call, "POST", "/v1/requests", entry.auth(), entry.body()),
                     await asyncio.to_thread(call, "POST", "/v1/requests", entry.auth(), b"x" * 70000)]
         finally:

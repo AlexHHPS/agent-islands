@@ -12,6 +12,7 @@ logger = logging.getLogger(__name__)
 HOST = "127.0.0.1"
 SETTINGS_POLL_S = 30.0
 BIND_RETRY_S = 3.0
+WORKERS = 4
 
 
 def application(entry: Ingress) -> Any:
@@ -23,13 +24,18 @@ def application(entry: Ingress) -> Any:
         except web.HTTPRequestEntityTooLarge:
             return web.json_response({"error": {"code": "too_large", "message": "The request body is too large."}},
                                      status=413)
-        status, payload = await asyncio.to_thread(entry.handle, request.method, request.raw_path,
-                                                  request.headers.get("Authorization", ""), body)
+        authorization = request.headers.get("Authorization", "")
+        if not ingress_config.BEARER_RE.match(authorization):  # refused here: no worker for a caller with no credential
+            return web.json_response({"error": {"code": "unauthorized", "message": "A valid client credential is required."}},
+                                     status=401)
+        async with busy:  # the gateway's worker threads are shared with the rest of Hermes
+            status, payload = await asyncio.to_thread(entry.handle, request.method, request.raw_path, authorization, body)
         headers = {"Cache-Control": "no-store"}
         if isinstance(payload, bytes):
             return web.Response(body=payload, status=status, content_type="application/octet-stream", headers=headers)
         return web.json_response(payload, status=status, headers=headers)
 
+    busy = asyncio.Semaphore(WORKERS)
     app = web.Application(client_max_size=MAX_BODY)
     app.router.add_route("*", "/{tail:.*}", handle)
     return app

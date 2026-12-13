@@ -9,7 +9,7 @@ import json
 import logging
 import re
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Mapping, Optional
 from urllib.parse import parse_qs, quote, urlsplit
 
@@ -23,11 +23,14 @@ REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 REQUEST_ROUTE_RE = re.compile(r"^/v1/requests/([^/]+)(/cancel|/artifacts)?$")
 NUMBER_RE = re.compile(r"^R-(\d{1,9})$")
 MAX_BODY = 64 * 1024
-MAX_INSTRUCTION = 8000
 MAX_ACCEPTANCE = 20
+# The owner must read everything that will run, so the whole prompt has to fit in one Telegram message.
+MAX_PROMPT = 3000
 MAX_PENDING = 20
-REQUESTS_KEPT = 300
-SHOWN_TO_OWNER = 600
+MAX_PER_HOUR = 30
+KEPT_PER_CLIENT = 200
+QUOTE = "│ "
+UNPRINTABLE_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\u2028\u2029]")
 PENDING, REJECTED, CANCELLED, APPROVED = "pending_approval", "rejected", "cancelled", "approved"
 PASSED_ON = {400: 400, 404: 404, 409: 409}
 
@@ -77,11 +80,22 @@ class Requests:
         saved = {**entry, "n": number, "status": PENDING, "job_id": None,
                  "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
         requests = {**self._all(), source_message_id(saved["client"], saved["request_id"]): saved}
-        open_ones = {k: r for k, r in requests.items() if r["status"] == PENDING}
-        recent = dict(list(requests.items())[-REQUESTS_KEPT:])
+        # A client can only push its own finished requests out of the record, never another client's.
+        finished = [k for k, r in requests.items() if r["client"] == saved["client"] and r["status"] != PENDING]
+        dropped = set(finished[:-KEPT_PER_CLIENT])
         self._state.set("requests_seq", number)
-        self._state.set("requests", {**recent, **open_ones})
+        self._state.set("requests", {k: r for k, r in requests.items() if k not in dropped})
         return saved
+
+    def admit(self, client_id: str, now: datetime) -> bool:
+        """Counts this request against the client's hourly allowance; False when it is used up. The count
+        is kept apart from the requests, so cancelling or losing old ones does not give it back."""
+        times = dict(self._state.get("request_times") or {})
+        recent = [t for t in times.get(client_id, []) if datetime.fromisoformat(t) > now - timedelta(hours=1)]
+        if len(recent) >= MAX_PER_HOUR:
+            return False
+        self._state.set("request_times", {**times, client_id: recent + [now.isoformat(timespec="seconds")]})
+        return True
 
     def update(self, entry: Mapping[str, Any], **changes: Any) -> dict[str, Any]:
         saved = {**entry, **changes}
@@ -98,13 +112,15 @@ def _checked(who: ingress_config.Client, body: Any) -> dict[str, Any]:
     implementer = body.get("implementer") or "claude-code"
     if not isinstance(request_id, str) or not REQUEST_ID_RE.match(request_id):
         raise Refused(400, "invalid_request", "request_id must be 1-80 letters, digits, '.', '_' or '-'.")
-    if not isinstance(instruction, str) or not instruction.strip() or len(instruction) > MAX_INSTRUCTION:
-        raise Refused(400, "invalid_request", f"instruction is required (up to {MAX_INSTRUCTION} characters).")
+    if not isinstance(instruction, str) or not instruction.strip():
+        raise Refused(400, "invalid_request", "instruction is required.")
     if (not isinstance(acceptance, list) or len(acceptance) > MAX_ACCEPTANCE
             or not all(isinstance(a, str) and a.strip() and len(a) <= 500 for a in acceptance)):
         raise Refused(400, "invalid_request", f"acceptance must be up to {MAX_ACCEPTANCE} short texts.")
-    if title is not None and (not isinstance(title, str) or not title.strip() or len(title) > 200):
-        raise Refused(400, "invalid_request", "title must be a text of up to 200 characters.")
+    if title is not None and (not isinstance(title, str) or not title.strip() or len(title) > 200 or "\n" in title):
+        raise Refused(400, "invalid_request", "title must be one line of up to 200 characters.")
+    if any(UNPRINTABLE_RE.search(text) for text in (instruction, title or "", *acceptance)):
+        raise Refused(400, "invalid_request", "Texts must not contain control characters.")
     if implementer not in IMPLEMENTERS:
         raise Refused(400, "invalid_request", f"implementer must be one of {', '.join(IMPLEMENTERS)}.")
     if not isinstance(project_id, str) or project_id not in who.projects:
@@ -112,9 +128,19 @@ def _checked(who: ingress_config.Client, body: Any) -> dict[str, Any]:
     prompt = instruction.strip()
     if acceptance:
         prompt += "\n\nAcceptance criteria:\n" + "\n".join(f"- {a.strip()}" for a in acceptance)
+    if len(prompt) > MAX_PROMPT:
+        raise Refused(400, "invalid_request", f"instruction and acceptance together must fit in {MAX_PROMPT} characters.")
     return {"client": who.id, "request_id": request_id, "project_id": project_id,
             "title": (title or instruction.strip().splitlines()[0][:80]).strip(), "prompt": prompt,
-            "instruction": instruction.strip(), "implementer": implementer}
+            "implementer": implementer}
+
+
+def announcement(entry: Mapping[str, Any]) -> str:
+    """What the owner reads before deciding: the whole prompt, every client line quoted so that none of
+    them can pass for this message's own header or for a command."""
+    quoted = "\n".join(QUOTE + line for line in [entry["title"], "", *entry["prompt"].splitlines()])
+    return (f"R-{entry['n']} · {entry['client']} asks for a {entry['implementer']} job in {entry['project_id']}\n\n"
+            f"{quoted}\n\n/accept R-{entry['n']} or /decline R-{entry['n']}")
 
 
 class Ingress:
@@ -173,17 +199,16 @@ class Ingress:
         project = next((p for p in self._projects(who) if p.get("id") == fields["project_id"]), None)
         if project is None or fields["implementer"] not in (project.get("harnesses") or []):
             raise Refused(400, "invalid_request", "The project is not registered for that implementer.")
-        instruction = fields.pop("instruction")
         with _lock:
             existing = self._requests.find(who.id, fields["request_id"])
             if existing:
                 return 200, {"request": self._view(existing), "already_received": True}
             if sum(1 for r in self._requests.pending() if r["client"] == who.id) >= MAX_PENDING:
                 raise Refused(429, "too_many_pending", "Too many requests are waiting for the owner.")
+            if not self._requests.admit(who.id, datetime.now(timezone.utc)):
+                raise Refused(429, "too_many_requests", "Too many requests in the last hour.")
             entry = self._requests.add(fields)
-        shown = instruction if len(instruction) <= SHOWN_TO_OWNER else instruction[:SHOWN_TO_OWNER] + "…"
-        self.announce(f"R-{entry['n']} · {who.id} asks for a job in {entry['project_id']}: {entry['title']}\n\n"
-                      f"{shown}\n\n/accept R-{entry['n']} or /decline R-{entry['n']}")
+        self.announce(announcement(entry))
         return 202, {"request": self._view(entry)}
 
     def _view(self, entry: Mapping[str, Any]) -> dict[str, Any]:
