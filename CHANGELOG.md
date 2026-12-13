@@ -2,6 +2,11 @@
 
 Changes are grouped by user-visible behavior. Versions before public distribution were local previews.
 
+## 0.19.0 — Local factory driven by Hermes
+
+- The version jumps to 0.19.0 to sit above both the 0.17.1 on `main` and the 0.18.0 preview that was installed locally.
+- The app bundle records the commit it was built from (`AIBuildRevision` in Info.plist).
+
 ## 0.17.1 — Native macOS shell and terminal shutdown
 
 - Close the PTY master before reaping the child and limit the wait after SIGKILL. This lets the helper exit even if macOS leaves its child stuck while exiting.
