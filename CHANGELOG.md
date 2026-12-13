@@ -6,6 +6,9 @@ Changes are grouped by user-visible behavior. Versions before public distributio
 
 - The version jumps to 0.19.0 to sit above both the 0.17.1 on `main` and the 0.18.0 preview that was installed locally.
 - The app bundle records the commit it was built from (`AIBuildRevision` in Info.plist).
+- Local automation can start, follow, interrupt and resume managed Claude Code, Codex and Pi sessions through a control socket that only the same user can reach (`~/Library/Application Support/Agent Islands/control/control.sock`). Managed sessions survive quitting the app and appear in Islas labelled with their job.
+- `factory-control`, a small daemon bundled with the app and run by launchd on `127.0.0.1:8787`, keeps coding jobs in SQLite: each job gets its own git worktree, runs in a managed session, is checked with the project's test recipe and ends as ready for review with a manifest of hashed artifacts. It never pushes. Install it with `factory/launchd/install.sh install`.
+- A Hermes plugin (`factory/hermes-plugin`) lets the owner create, follow and cancel jobs from the Hermes chat or Telegram, and sends a short notification when a job changes state.
 
 ## 0.17.1 — Native macOS shell and terminal shutdown
 
