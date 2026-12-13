@@ -96,4 +96,6 @@ class Outbox:
                 await self.deliver_once()
             except client.FactoryError as exc:
                 logger.warning("factory outbox: %s", exc.code)
+            except Exception as exc:  # one bad round must not end the poller; CancelledError is no Exception
+                logger.warning("factory outbox: delivery round failed (%s)", type(exc).__name__)
             await asyncio.sleep(interval_s)
