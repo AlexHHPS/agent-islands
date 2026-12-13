@@ -9,7 +9,7 @@ import asyncio
 import re
 from typing import Any, Optional
 
-from . import factory_ops, outbox, schemas
+from . import factory_ops, ingress, ingress_http, mailer, outbox, schemas
 from .factory_ops import Caller, FactoryOps, Gate
 
 TOOLSET = "agent_islands_factory"
@@ -22,6 +22,7 @@ STATUS_RE = re.compile(r"^/status(?:@\w+)?\s+(JOB-\d+)\s*$")
 LOCAL_ROUTE_RE = re.compile(r"^agent:[^:]+:local:dm:(local-[0-9a-f]+)$")
 
 _poller: Optional[asyncio.Task] = None
+_listener: Optional[asyncio.Task] = None
 
 
 def _session(name: str) -> str:
@@ -93,7 +94,40 @@ def _register_commands(ctx: Any, ops: FactoryOps) -> None:
     ctx.register_command("artifacts", artifacts, description="Count a factory job's artifacts", args_hint="<JOB>")
 
 
-def telegram_wiring(ctx: Any, ops: FactoryOps):
+def _register_owner_commands(ctx: Any, ops: FactoryOps, entry: ingress.Ingress) -> None:
+    """Hermes keeps /approve and /deny for its own approvals, so requests use /accept and /decline."""
+    def requests(raw_args: str, *, platform: str = "", source: Any = None) -> str:
+        return ops.command(command_caller(platform, source), entry.pending_text)
+
+    def accept(raw_args: str, *, platform: str = "", source: Any = None) -> str:
+        return ops.command(command_caller(platform, source), lambda: entry.decide_text(raw_args, True))
+
+    def decline(raw_args: str, *, platform: str = "", source: Any = None) -> str:
+        return ops.command(command_caller(platform, source), lambda: entry.decide_text(raw_args, False))
+
+    ctx.register_command("requests", requests, description="List external requests waiting for you")
+    ctx.register_command("accept", accept, description="Accept an external request", args_hint="<R-n>")
+    ctx.register_command("decline", decline, description="Decline an external request", args_hint="<R-n>")
+
+
+def start_ingress(ctx: Any, adapter: Any, entry: ingress.Ingress) -> asyncio.Task:
+    """One listener per process; new requests are announced in the owner's Telegram home chat."""
+    global _listener
+    loop = asyncio.get_running_loop()
+
+    def announce(text: str) -> None:
+        home = getattr(getattr(getattr(adapter, "config", None), "home_channel", None), "chat_id", None)
+        if home:
+            asyncio.run_coroutine_threadsafe(adapter.send(str(home), text), loop)
+
+    entry.announce = announce
+    if _listener is not None and not _listener.done():
+        _listener.cancel()
+    _listener = ctx.spawn_task(ingress_http.serve(entry), name="agent-islands-factory:ingress")
+    return _listener
+
+
+def telegram_wiring(ctx: Any, ops: FactoryOps, entry: Optional[ingress.Ingress] = None):
     """Factory for ``ctx.register_platform_handler("telegram", ...)``: answers "/status JOB-<n>" ahead of
     the built-in /status, and runs the outbox poller on the adapter's own send path."""
 
@@ -110,6 +144,8 @@ def telegram_wiring(ctx: Any, ops: FactoryOps):
 
         application.add_handler(MessageHandler(filters.Regex(STATUS_RE), on_status))
         start_outbox(ctx, adapter)
+        if entry is not None:
+            start_ingress(ctx, adapter, entry)
 
     return wire
 
@@ -141,4 +177,6 @@ def register(ctx: Any) -> None:
     ops = factory_ops.FactoryOps(gate, origins.remember)
     _register_tools(ctx, ops)
     _register_commands(ctx, ops)
-    ctx.register_platform_handler("telegram", telegram_wiring(ctx, ops))
+    entry = ingress.Ingress(ctx.state, mailer.Queue(ctx.state).add)
+    _register_owner_commands(ctx, ops, entry)
+    ctx.register_platform_handler("telegram", telegram_wiring(ctx, ops, entry))

@@ -38,6 +38,42 @@ scoped Telegram handler (`ctx.register_platform_handler("telegram", ...)`), whic
 dispatches before the core handlers. A bare `/status` still reaches Hermes. On the CLI use `job_get`
 through the model or `/artifacts`.
 
+## External entry (other assistants)
+
+A cloud assistant never gets the factory token. It talks to a small listener the plugin opens on
+`127.0.0.1:8788`, which is the only thing a tunnel should publish:
+
+| Operation | Call |
+|---|---|
+| Create a request | `POST /v1/requests` with `request_id`, `project_id`, `instruction`, optional `acceptance` (list), `title`, `implementer` |
+| Read it | `GET /v1/requests/<request_id>` |
+| Cancel it | `POST /v1/requests/<request_id>/cancel` |
+| Its files | `GET /v1/requests/<request_id>/artifacts` and `?path=<path>` |
+| Projects it may use | `GET /v1/projects` |
+
+- Each client has its own credential (`Authorization: Bearer …`), stored as a SHA-256 in
+  `~/Library/Application Support/Agent Islands/factory/ingress.json` (owner-only; a looser mode is refused).
+  The file is read on every request, so removing a client revokes it at once. The client, its projects and
+  its return address come from that file, never from the request.
+- A request starts nothing. The owner gets it in the Telegram home chat and answers `/accept R-<n>` or
+  `/decline R-<n>` (`/requests` lists the waiting ones; Hermes keeps `/approve` for itself). Only then is a job
+  created, with the client as its principal and `ingress` as its channel. A client sees only its own requests.
+- When that job is ready for review, failed or blocked, or the request is declined, the client gets a mail
+  built from a template: state, test counts, changed file names, image artifacts and a `status.json`. No code,
+  no logs, no model call. A failed send is retried; mail grants nothing.
+
+Set it up with `ingress_admin.py` (in the installed plugin directory):
+
+```sh
+python3 ingress_admin.py add instinct --email <the client's inbox> --project factory-demo   # prints the credential once
+python3 ingress_admin.py smtp --host <smtp host> --port 587 --user <account> --from <address>  # asks for the password
+python3 ingress_admin.py list
+python3 ingress_admin.py remove instinct
+```
+
+The listener starts within 30 seconds of the first `add`. To publish it: `cloudflared tunnel --url http://127.0.0.1:8788`
+for a throwaway address, or a named tunnel whose only ingress rule points at that port. Never publish port 8787.
+
 ## Install (lead)
 
 Requirements: Hermes 1.0 or later (verified on 1.0.3) with `plugins.isolation` left at its default

@@ -6,6 +6,7 @@ The fake ctx mirrors the real ``hermes_cli.plugins_context.PluginContext`` calls
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import importlib.util
 import json
 import os
@@ -66,6 +67,7 @@ class FakeFactory:
         self.jobs: dict[str, dict] = {}
         self.keys: dict[str, str] = {}
         self.artifacts: dict[str, list] = {}
+        self.files: dict[tuple[str, str], bytes] = {}
         self.notifications: list[dict] = []
         self.acked: list[int] = []
         self.fail_ack_once = False
@@ -88,6 +90,9 @@ class FakeFactory:
             return self._create(body or {})
         if parts == ["v1", "jobs"]:
             return 200, {"jobs": list(self.jobs.values())}, {}
+        wanted = parse_qs(url.query).get("path")
+        if len(parts) == 4 and parts[:2] == ["v1", "jobs"] and parts[3] == "artifacts" and wanted:
+            return 200, self.files[(parts[2], wanted[0])], {}
         if len(parts) >= 3 and parts[:2] == ["v1", "jobs"]:
             return self._job(method, parts[2], parts[3:])
         if parts == ["v1", "notifications"]:
@@ -136,7 +141,7 @@ def _handler_for(factory: FakeFactory):
             length = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(length)) if length else None
             status, payload, extra = factory.handle(self.command, self.path, dict(self.headers), body)
-            data = json.dumps(payload).encode()
+            data = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
             self.send_response(status)
             for name, value in extra.items():
                 self.send_header(name, value)
@@ -258,6 +263,38 @@ def plugin(monkeypatch):
     monkeypatch.setitem(sys.modules, name, module)
     spec.loader.exec_module(module)
     return module
+
+
+class Entry:
+    """An ingress.json with two clients, and helpers to call the entry as one of them."""
+
+    def __init__(self, file: Path):
+        self.file = file
+        self.tokens = {"instinct": secrets.token_urlsafe(32), "muse": secrets.token_urlsafe(32)}
+        self.settings = {"port": 0, "clients": {
+            name: {"token_sha256": hashlib.sha256(token.encode()).hexdigest(), "projects": ["factory-demo"],
+                   "email": f"{name}@clients.example"} for name, token in self.tokens.items()}}
+        self.save()
+
+    def save(self, mode: int = 0o600) -> None:
+        self.file.write_text(json.dumps(self.settings))
+        self.file.chmod(mode)
+
+    def auth(self, name: str = "instinct") -> str:
+        return f"Bearer {self.tokens[name]}"
+
+    @staticmethod
+    def body(**changes) -> bytes:
+        return json.dumps({"request_id": "req-104", "project_id": "factory-demo",
+                           "instruction": "Add the Unassigned filter", "acceptance": ["Show only unassigned tasks"],
+                           **changes}).encode()
+
+
+@pytest.fixture
+def entry(tmp_path, monkeypatch):
+    file = tmp_path / "ingress.json"
+    monkeypatch.setenv("AI_FACTORY_INGRESS_FILE", str(file))
+    return Entry(file)
 
 
 @pytest.fixture

@@ -1,0 +1,251 @@
+"""External entry: closed operations for registered clients; every request waits for the owner.
+
+A client creates, reads and cancels its own requests and reads their artifacts. A request becomes a
+factory job only when the owner accepts it, and the job names the client as its principal.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+import threading
+from datetime import datetime, timezone
+from typing import Any, Callable, Mapping, Optional
+from urllib.parse import parse_qs, quote, urlsplit
+
+from . import client, ingress_config
+from .factory_ops import IMPLEMENTERS
+
+logger = logging.getLogger(__name__)
+
+CHANNEL = "ingress"
+REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
+REQUEST_ROUTE_RE = re.compile(r"^/v1/requests/([^/]+)(/cancel|/artifacts)?$")
+NUMBER_RE = re.compile(r"^R-(\d{1,9})$")
+MAX_BODY = 64 * 1024
+MAX_INSTRUCTION = 8000
+MAX_ACCEPTANCE = 20
+MAX_PENDING = 20
+REQUESTS_KEPT = 300
+SHOWN_TO_OWNER = 600
+PENDING, REJECTED, CANCELLED, APPROVED = "pending_approval", "rejected", "cancelled", "approved"
+PASSED_ON = {400: 400, 404: 404, 409: 409}
+
+# Requests are changed from HTTP worker threads and from command handlers.
+_lock = threading.RLock()
+
+
+class Refused(Exception):
+    def __init__(self, status: int, code: str, message: str):
+        super().__init__(message)
+        self.status, self.code, self.message = status, code, message
+
+
+def _error(code: str, message: str) -> dict[str, Any]:
+    return {"error": {"code": code, "message": message}}
+
+
+def source_message_id(client_id: str, request_id: str) -> str:
+    return f"{client_id}:{request_id}"
+
+
+def split_source(source: str) -> tuple[str, str]:
+    client_id, _, request_id = str(source or "").partition(":")
+    return client_id, request_id
+
+
+class Requests:
+    """The requests received, in the plugin's durable state, keyed by client and request id."""
+
+    def __init__(self, state: Any):
+        self._state = state
+
+    def _all(self) -> dict[str, dict[str, Any]]:
+        return dict(self._state.get("requests") or {})
+
+    def find(self, client_id: str, request_id: str) -> Optional[dict[str, Any]]:
+        return self._all().get(source_message_id(client_id, request_id))
+
+    def numbered(self, number: int) -> Optional[dict[str, Any]]:
+        return next((r for r in self._all().values() if r["n"] == number), None)
+
+    def pending(self) -> list[dict[str, Any]]:
+        return [r for r in self._all().values() if r["status"] == PENDING]
+
+    def add(self, entry: Mapping[str, Any]) -> dict[str, Any]:
+        number = int(self._state.get("requests_seq") or 0) + 1
+        saved = {**entry, "n": number, "status": PENDING, "job_id": None,
+                 "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+        requests = {**self._all(), source_message_id(saved["client"], saved["request_id"]): saved}
+        open_ones = {k: r for k, r in requests.items() if r["status"] == PENDING}
+        recent = dict(list(requests.items())[-REQUESTS_KEPT:])
+        self._state.set("requests_seq", number)
+        self._state.set("requests", {**recent, **open_ones})
+        return saved
+
+    def update(self, entry: Mapping[str, Any], **changes: Any) -> dict[str, Any]:
+        saved = {**entry, **changes}
+        self._state.set("requests", {**self._all(), source_message_id(saved["client"], saved["request_id"]): saved})
+        return saved
+
+
+def _checked(who: ingress_config.Client, body: Any) -> dict[str, Any]:
+    """A request's fields, validated; the client and its permissions come from the credential."""
+    if not isinstance(body, dict):
+        raise Refused(400, "invalid_request", "The request body must be a JSON object.")
+    request_id, project_id, instruction = body.get("request_id"), body.get("project_id"), body.get("instruction")
+    acceptance, title = body.get("acceptance") or [], body.get("title")
+    implementer = body.get("implementer") or "claude-code"
+    if not isinstance(request_id, str) or not REQUEST_ID_RE.match(request_id):
+        raise Refused(400, "invalid_request", "request_id must be 1-80 letters, digits, '.', '_' or '-'.")
+    if not isinstance(instruction, str) or not instruction.strip() or len(instruction) > MAX_INSTRUCTION:
+        raise Refused(400, "invalid_request", f"instruction is required (up to {MAX_INSTRUCTION} characters).")
+    if (not isinstance(acceptance, list) or len(acceptance) > MAX_ACCEPTANCE
+            or not all(isinstance(a, str) and a.strip() and len(a) <= 500 for a in acceptance)):
+        raise Refused(400, "invalid_request", f"acceptance must be up to {MAX_ACCEPTANCE} short texts.")
+    if title is not None and (not isinstance(title, str) or not title.strip() or len(title) > 200):
+        raise Refused(400, "invalid_request", "title must be a text of up to 200 characters.")
+    if implementer not in IMPLEMENTERS:
+        raise Refused(400, "invalid_request", f"implementer must be one of {', '.join(IMPLEMENTERS)}.")
+    if not isinstance(project_id, str) or project_id not in who.projects:
+        raise Refused(403, "project_not_allowed", "This client may not use that project.")
+    prompt = instruction.strip()
+    if acceptance:
+        prompt += "\n\nAcceptance criteria:\n" + "\n".join(f"- {a.strip()}" for a in acceptance)
+    return {"client": who.id, "request_id": request_id, "project_id": project_id,
+            "title": (title or instruction.strip().splitlines()[0][:80]).strip(), "prompt": prompt,
+            "instruction": instruction.strip(), "implementer": implementer}
+
+
+class Ingress:
+    """``announce(text)`` tells the owner about a new request; ``mail(item)`` queues a message to a client."""
+
+    def __init__(self, state: Any, mail: Callable[[Mapping[str, Any]], None],
+                 settings: Callable[[], Optional[ingress_config.Settings]] = ingress_config.load):
+        self._requests, self._mail, self._settings = Requests(state), mail, settings
+        self.announce: Callable[[str], None] = lambda text: logger.warning("factory ingress: no owner chat yet")
+
+    # HTTP side: (status, JSON body or raw bytes).
+    def handle(self, method: str, target: str, authorization: str, body: bytes) -> tuple[int, Any]:
+        try:
+            return self._route(method, target, authorization, body)
+        except Refused as refused:
+            return refused.status, _error(refused.code, refused.message)
+        except client.FactoryError as exc:
+            if exc.status in PASSED_ON:
+                return PASSED_ON[exc.status], _error(exc.code, exc.message)
+            logger.warning("factory ingress: the factory answered %s", exc.code)
+            return 502, _error("factory_unavailable", "The factory cannot take this request right now.")
+
+    def _route(self, method: str, target: str, authorization: str, body: bytes) -> tuple[int, Any]:
+        settings = self._settings()
+        who = settings.authenticate(authorization) if settings else None
+        if who is None:
+            raise Refused(401, "unauthorized", "A valid client credential is required.")
+        url = urlsplit(target)
+        if method == "GET" and url.path == "/v1/health":
+            return 200, {"ok": True, "client": who.id}
+        if method == "GET" and url.path == "/v1/projects":
+            return 200, {"projects": self._projects(who)}
+        if method == "POST" and url.path == "/v1/requests":
+            return self._create(who, body)
+        route = REQUEST_ROUTE_RE.match(url.path)
+        entry = route and REQUEST_ID_RE.match(route.group(1)) and self._requests.find(who.id, route.group(1))
+        if not entry:
+            raise Refused(404, "not_found", "Unknown endpoint or request.")
+        action = (method, route.group(2) or "")
+        if action == ("GET", ""):
+            return 200, {"request": self._view(entry)}
+        if action == ("POST", "/cancel"):
+            return 200, {"request": self._cancel(entry)}
+        if action == ("GET", "/artifacts"):
+            return 200, self._artifacts(entry, parse_qs(url.query).get("path", [None])[0])
+        raise Refused(405, "method_not_allowed", "Method not allowed.")
+
+    def _projects(self, who: ingress_config.Client) -> list[dict[str, Any]]:
+        return [p for p in client.request("GET", "/v1/projects").get("projects", []) if p.get("id") in who.projects]
+
+    def _create(self, who: ingress_config.Client, body: bytes) -> tuple[int, Any]:
+        try:
+            fields = _checked(who, json.loads(body.decode("utf-8")))
+        except ValueError:
+            raise Refused(400, "invalid_json", "The request body is not valid JSON.") from None
+        project = next((p for p in self._projects(who) if p.get("id") == fields["project_id"]), None)
+        if project is None or fields["implementer"] not in (project.get("harnesses") or []):
+            raise Refused(400, "invalid_request", "The project is not registered for that implementer.")
+        instruction = fields.pop("instruction")
+        with _lock:
+            existing = self._requests.find(who.id, fields["request_id"])
+            if existing:
+                return 200, {"request": self._view(existing), "already_received": True}
+            if sum(1 for r in self._requests.pending() if r["client"] == who.id) >= MAX_PENDING:
+                raise Refused(429, "too_many_pending", "Too many requests are waiting for the owner.")
+            entry = self._requests.add(fields)
+        shown = instruction if len(instruction) <= SHOWN_TO_OWNER else instruction[:SHOWN_TO_OWNER] + "…"
+        self.announce(f"R-{entry['n']} · {who.id} asks for a job in {entry['project_id']}: {entry['title']}\n\n"
+                      f"{shown}\n\n/accept R-{entry['n']} or /decline R-{entry['n']}")
+        return 202, {"request": self._view(entry)}
+
+    def _view(self, entry: Mapping[str, Any]) -> dict[str, Any]:
+        view = {"request_id": entry["request_id"], "status": entry["status"], "project_id": entry["project_id"],
+                "title": entry["title"], "job_id": entry["job_id"], "result_sha": None, "reason": None}
+        if entry["job_id"]:
+            job = client.request("GET", client.job_path(entry["job_id"]))["job"]
+            view.update(status=job.get("state"), result_sha=job.get("result_sha"), reason=job.get("reason"))
+        return view
+
+    def _cancel(self, entry: Mapping[str, Any]) -> dict[str, Any]:
+        with _lock:
+            current = self._requests.find(entry["client"], entry["request_id"]) or entry
+            if current["status"] == PENDING:
+                return self._view(self._requests.update(current, status=CANCELLED))
+        if not current["job_id"]:
+            raise Refused(409, "invalid_state", "The request has already finished.")
+        client.request("POST", client.job_path(current["job_id"], "/cancel"), timeout=client.CANCEL_TIMEOUT_S)
+        return self._view(current)
+
+    def _artifacts(self, entry: Mapping[str, Any], path: Optional[str]) -> Any:
+        if not entry["job_id"]:
+            raise Refused(409, "not_started", "The request has no job yet.")
+        base = client.job_path(entry["job_id"], "/artifacts")
+        if path is None:
+            return {"artifacts": client.request("GET", base).get("artifacts", [])}
+        return client.request_bytes(f"{base}?path={quote(path, safe='')}")
+
+    # Owner side: plain text replies for the commands.
+    def pending_text(self) -> str:
+        pending = self._requests.pending()
+        if not pending:
+            return "No requests are waiting."
+        return "\n".join(f"R-{r['n']} · {r['client']} · {r['project_id']} · {r['title']}" for r in pending)
+
+    def decide_text(self, raw_args: str, accept: bool) -> str:
+        match = NUMBER_RE.match((raw_args or "").strip())
+        if not match:
+            return f"Usage: /{'accept' if accept else 'decline'} R-<n>"
+        label = f"R-{match.group(1)}"
+        with _lock:
+            entry = self._requests.numbered(int(match.group(1)))
+            if entry is None:
+                return f"{label} does not exist."
+            if entry["status"] != PENDING:
+                return f"{label} is no longer waiting ({entry['status'].replace('_', ' ')})."
+            if not accept:
+                self._requests.update(entry, status=REJECTED)
+                self._mail({"client": entry["client"], "request_id": entry["request_id"], "job_id": None,
+                            "state": REJECTED, "title": entry["title"], "project_id": entry["project_id"]})
+                return f"{label} declined."
+            settings = self._settings()
+            if settings is None or settings.client(entry["client"]) is None:
+                return f"{label} cannot start: its client is no longer registered."
+            job = self._start(entry)
+            self._requests.update(entry, status=APPROVED, job_id=job["id"])
+            return f"{label} accepted: {job['id']} is {str(job.get('state')).replace('_', ' ')}."
+
+    def _start(self, entry: Mapping[str, Any]) -> dict[str, Any]:
+        source = source_message_id(entry["client"], entry["request_id"])
+        body = {"project_id": entry["project_id"], "title": entry["title"], "prompt": entry["prompt"],
+                "base_commit": None, "execution": {"implementer": entry["implementer"]},
+                "source": {"channel": CHANNEL, "source_message_id": source, "principal": entry["client"]},
+                "idempotency_key": f"{CHANNEL}:{source}"}
+        return client.request("POST", "/v1/jobs", body)["job"]
