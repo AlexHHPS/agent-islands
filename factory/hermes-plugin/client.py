@@ -26,7 +26,7 @@ class FactoryError(Exception):
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """The bearer token must never follow a redirect to another URL."""
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # slop-ok: urllib's redirect hook
         raise FactoryError("redirect_refused", "The factory answered with a redirect, which is refused.", code)
 
 
