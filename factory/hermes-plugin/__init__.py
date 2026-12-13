@@ -61,8 +61,9 @@ def tool_caller() -> Caller:
 
 def command_caller(platform: str, source: Any) -> Caller:
     """Identity of a slash command: the messaging sender from the gateway's SessionSource, or, with no
-    sender (a local client), whatever session this command's turn bound."""
-    if source is None:
+    sender (a local client), whatever session this command's turn bound. The gateway hands a local
+    client's command a source too, on its own "local" platform: that one is read like no source."""
+    if source is None or (platform or "").strip().lower() == "local":
         bound = tool_caller()
         # A classic CLI outside the gateway binds nothing; only then does the dispatcher's own label count.
         if bound.surface or _session("HERMES_SESSION_PLATFORM") or _session("HERMES_CRON_SESSION") == "1":

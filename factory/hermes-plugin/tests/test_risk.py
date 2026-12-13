@@ -106,8 +106,10 @@ def test_the_owner_decides_from_any_linked_channel(ctx, factory, entry, hermes):
     hermes.vars = {"HERMES_SESSION_PLATFORM": "local", "HERMES_SESSION_CHAT_ID": "local-ab12",
                    "HERMES_SESSION_KEY": "agent:main:local:dm:local-ab12"}
     assert accept("R-9", platform="local", source=None) == "R-9 does not exist."
+    local = types.SimpleNamespace(user_id=None, message_id=None, chat_id="local-ab12")
+    assert accept("R-9", platform="local", source=local) == "R-9 does not exist."
     hermes.vars = {"HERMES_SESSION_PLATFORM": "local", "HERMES_SESSION_CHAT_ID": "local-ab12",
                    "HERMES_SESSION_KEY": "agent:main:detached:xyz"}
-    assert accept("R-9", platform="local", source=None) == "This account is not linked to the factory."
+    assert accept("R-9", platform="local", source=local) == "This account is not linked to the factory."
     hermes.vars = {"HERMES_CRON_SESSION": "1"}
     assert accept("R-9", platform="cli", source=None) == "This account is not linked to the factory."
