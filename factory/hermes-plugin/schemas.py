@@ -1,0 +1,41 @@
+"""Tool schemas exposed to the model. None of them takes an identity: that comes from the session."""
+from __future__ import annotations
+
+from .factory_ops import IMPLEMENTERS
+
+_JOB_ID = {"type": "string", "description": "Factory job id, e.g. JOB-12"}
+
+
+def _job_tool(name: str, description: str) -> dict:
+    return {"name": name, "description": description,
+            "parameters": {"type": "object", "properties": {"job_id": _JOB_ID}, "required": ["job_id"]}}
+
+
+PROJECT_LIST = {
+    "name": "project_list",
+    "description": "List the projects the Agent Islands factory can run coding jobs in, with their harnesses.",
+    "parameters": {"type": "object", "properties": {}},
+}
+
+JOB_CREATE = {
+    "name": "job_create",
+    "description": (
+        "Create a coding job in the Agent Islands factory. The factory runs it in a managed agent session "
+        "on the project and reports when it is ready for review. Use project_list first to pick project_id."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "project_id": {"type": "string", "description": "Project id from project_list"},
+            "title": {"type": "string", "description": "Short title of the change"},
+            "prompt": {"type": "string", "description": "What the implementer should do, in plain language"},
+            "implementer": {"type": "string", "enum": list(IMPLEMENTERS), "default": "claude-code",
+                            "description": "Agent harness that implements the job"},
+        },
+        "required": ["project_id", "title", "prompt"],
+    },
+}
+
+JOB_GET = _job_tool("job_get", "Get the state, harness and result commit of a factory job.")
+JOB_CANCEL = _job_tool("job_cancel", "Cancel a factory job and stop its agent session.")
+ARTIFACT_LIST = _job_tool("artifact_list", "List a factory job's artifacts (path, sha256, size).")

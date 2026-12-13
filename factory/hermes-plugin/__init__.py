@@ -1,0 +1,124 @@
+"""agent-islands-factory: create and follow Agent Islands factory jobs from Hermes.
+
+Tools (model-facing), deterministic slash commands (no model), and Telegram outbox delivery. The
+caller's identity always comes from the platform session, never from what the message says.
+"""
+from __future__ import annotations
+
+import asyncio
+import re
+from typing import Any, Optional
+
+from . import factory_ops, outbox, schemas
+from .factory_ops import Caller, FactoryOps, Gate
+
+TOOLSET = "agent_islands_factory"
+POLL_INTERVAL_S = 10.0
+# Hermes' built-in /status keeps its name; only "/status JOB-<n>" on Telegram is answered here.
+STATUS_RE = re.compile(r"^/status(?:@\w+)?\s+(JOB-\d+)\s*$")
+
+_poller: Optional[asyncio.Task] = None
+
+
+def _session(name: str) -> str:
+    from gateway.session_context import get_session_env
+    return get_session_env(name, "") or ""
+
+
+def _allowed_users() -> str:
+    from gateway.platforms._shared import platform_gate_env
+    return platform_gate_env("TELEGRAM_ALLOWED_USERS")
+
+
+def tool_caller() -> Caller:
+    """The calling turn's identity. ACTOR_ID is who asked this turn (empty when nobody in particular)."""
+    surface = _session("HERMES_SESSION_PLATFORM") or _session("HERMES_SESSION_SOURCE") or "cli"
+    if _session("HERMES_CRON_SESSION") == "1":
+        surface = "cron"
+    return Caller(surface=surface, sender_id=_session("HERMES_SESSION_ACTOR_ID"),
+                  message_id=_session("HERMES_SESSION_MESSAGE_ID"), chat_id=_session("HERMES_SESSION_CHAT_ID"),
+                  session_id=_session("HERMES_SESSION_ID"))
+
+
+def command_caller(platform: str, source: Any) -> Caller:
+    """Identity of a slash command from the gateway's SessionSource (None outside the gateway)."""
+    return Caller(surface=platform or "", sender_id=str(getattr(source, "user_id", "") or ""),
+                  message_id=str(getattr(source, "message_id", "") or ""),
+                  chat_id=str(getattr(source, "chat_id", "") or ""))
+
+
+def _register_tools(ctx: Any, ops: FactoryOps) -> None:
+    handlers = {
+        "project_list": lambda args, **kw: ops.project_list(tool_caller()),
+        "job_create": lambda args, **kw: ops.job_create(tool_caller(), args),
+        "job_get": lambda args, **kw: ops.job_get(tool_caller(), args.get("job_id")),
+        "job_cancel": lambda args, **kw: ops.job_cancel(tool_caller(), args.get("job_id")),
+        "artifact_list": lambda args, **kw: ops.artifact_list(tool_caller(), args.get("job_id")),
+    }
+    for schema in (schemas.PROJECT_LIST, schemas.JOB_CREATE, schemas.JOB_GET, schemas.JOB_CANCEL,
+                   schemas.ARTIFACT_LIST):
+        ctx.register_tool(name=schema["name"], toolset=TOOLSET, schema=schema, handler=handlers[schema["name"]],
+                          description=schema["description"])
+
+
+def _register_commands(ctx: Any, ops: FactoryOps) -> None:
+    def jobs(raw_args: str, *, platform: str = "", source: Any = None) -> str:
+        return ops.jobs_text(command_caller(platform, source))
+
+    def cancel(raw_args: str, *, platform: str = "", source: Any = None) -> str:
+        return ops.cancel_text(command_caller(platform, source), raw_args)
+
+    def artifacts(raw_args: str, *, platform: str = "", source: Any = None) -> str:
+        return ops.artifacts_text(command_caller(platform, source), raw_args)
+
+    ctx.register_command("jobs", jobs, description="List recent factory jobs")
+    ctx.register_command("cancel", cancel, description="Cancel a factory job", args_hint="<JOB>")
+    ctx.register_command("artifacts", artifacts, description="Count a factory job's artifacts", args_hint="<JOB>")
+
+
+def telegram_wiring(ctx: Any, ops: FactoryOps):
+    """Factory for ``ctx.register_platform_handler("telegram", ...)``: answers "/status JOB-<n>" ahead of
+    the built-in /status, and runs the outbox poller on the adapter's own send path."""
+
+    def wire(application: Any, adapter: Any) -> None:
+        from telegram.ext import MessageHandler, filters
+
+        async def on_status(update: Any, _context: Any) -> None:
+            message, user = update.effective_message, update.effective_user
+            caller = Caller(surface="telegram", sender_id=str(user.id) if user else "",
+                            message_id=str(message.message_id), chat_id=str(message.chat_id))
+            job_id = STATUS_RE.match(message.text or "").group(1)
+            text = await asyncio.to_thread(ops.status_text, caller, job_id)
+            await adapter.send(str(message.chat_id), text, reply_to=str(message.message_id))
+
+        application.add_handler(MessageHandler(filters.Regex(STATUS_RE), on_status))
+        start_outbox(ctx, adapter)
+
+    return wire
+
+
+def start_outbox(ctx: Any, adapter: Any) -> asyncio.Task:
+    """One poller per process, restarted when the adapter (re)connects."""
+    global _poller
+
+    async def send(chat_id: str, text: str) -> bool:
+        return bool(getattr(await adapter.send(chat_id, text), "success", False))
+
+    def home_chat() -> Optional[str]:
+        home = getattr(getattr(adapter, "config", None), "home_channel", None)
+        return getattr(home, "chat_id", None)
+
+    if _poller is not None and not _poller.done():
+        _poller.cancel()
+    _poller = ctx.spawn_task(outbox.Outbox(ctx.state, send, home_chat).run(POLL_INTERVAL_S),
+                             name="agent-islands-factory:outbox")
+    return _poller
+
+
+def register(ctx: Any) -> None:
+    origins = outbox.Origins(ctx.state)
+    gate = Gate(allowed_users=_allowed_users, links=lambda: ctx.get_config("identity_links", {}) or {})
+    ops = factory_ops.FactoryOps(gate, origins.remember)
+    _register_tools(ctx, ops)
+    _register_commands(ctx, ops)
+    ctx.register_platform_handler("telegram", telegram_wiring(ctx, ops))
