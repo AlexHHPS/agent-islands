@@ -20,13 +20,15 @@ The plugin uses the Python standard library only and runs no shell.
 
 The principal comes from the platform's sender id, never from message text:
 
-- Local CLI, TUI and Desktop sessions are `owner`.
+- A tool call is `owner` only when its turn bound a local client session: the CLI (including
+  `hermes chat -q`), the TUI or the Desktop.
 - A Telegram sender must be listed in `TELEGRAM_ALLOWED_USERS` (a `*` wildcard does not count) **and**
   linked in the plugin settings as `telegram:<numeric user id>: <principal>`.
-- Anyone else, other platforms and cron runs are refused before any request reaches the factory.
+- Anyone else, other platforms, cron runs, delegated subagents and calls with no bound session are refused
+  before any request reaches the factory.
 
-The idempotency key of a job is `<channel>:<source_message_id>`: `telegram:<message id>` on Telegram; on
-the local CLI, which has no message id, `local:<session id>-<request digest>`.
+The idempotency key of a job is `<channel>:<source_message_id>`: `telegram:<chat id>:<message id>` on Telegram
+(message ids are unique per chat only); on the local CLI, which has no message id, `local:<session id>-<request digest>`.
 
 ## Why `/status` is Telegram-only
 

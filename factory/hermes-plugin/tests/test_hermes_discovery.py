@@ -6,6 +6,7 @@ as the conformance suite in hermes-agent does. Uses Hermes' real session and gat
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import shutil
 from types import SimpleNamespace
@@ -54,12 +55,40 @@ def test_commands_register_and_builtin_status_is_untouched(hermes_home):
     assert resolve_command("status") is not None and "status" not in commands
 
 
-def test_tool_answers_through_hermes_dispatch(hermes_home, factory):
+def _project_list_in(bind=None, delegated=False):
+    """project_list through Hermes' dispatch, in a fresh context that binds what a turn would."""
+    from agent.delegation_context import delegated_child_context
+    from gateway.session_context import set_session_vars
     from tools import calls
 
-    out = calls.handle_function_call("project_list", {}, task_id="t1", session_id="s1", tool_call_id="c1")
-    assert json.loads(out)["projects"][0]["id"] == "factory-demo"
-    assert factory.token not in out
+    def run():
+        if bind is not None:
+            set_session_vars(**bind)
+        if delegated:
+            with delegated_child_context():
+                return calls.handle_function_call("project_list", {}, task_id="t1", session_id="s1",
+                                                  tool_call_id="c1")
+        return calls.handle_function_call("project_list", {}, task_id="t1", session_id="s1", tool_call_id="c1")
+
+    return json.loads(contextvars.copy_context().run(run))
+
+
+# What tui_gateway.server._set_session_context binds for a "hermes chat -Q -q" session (source "oneshot").
+ONESHOT_TURN = {"source": "oneshot", "session_key": "k1", "session_id": "s1", "cron_session": ""}
+
+
+def test_tool_answers_through_hermes_dispatch(hermes_home, factory):
+    out = _project_list_in(ONESHOT_TURN)
+    assert out["projects"][0]["id"] == "factory-demo"
+    assert factory.token not in json.dumps(out)
+
+
+def test_tool_refuses_without_a_bound_local_turn(hermes_home, factory, monkeypatch):
+    monkeypatch.setenv("HERMES_SESSION_SOURCE", "cli")  # the process environment never counts
+    assert _project_list_in()["error"]["code"] == "not_linked"
+    assert _project_list_in({"cron_session": "1"})["error"]["code"] == "not_linked"
+    assert _project_list_in(ONESHOT_TURN, delegated=True)["error"]["code"] == "not_linked"
+    assert factory.requests == []
 
 
 def test_command_identity_comes_from_the_gateway_source(hermes_home, factory):

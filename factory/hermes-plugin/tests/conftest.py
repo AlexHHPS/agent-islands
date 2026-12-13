@@ -14,6 +14,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 import types
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -69,9 +70,11 @@ class FakeFactory:
         self.acked: list[int] = []
         self.fail_ack_once = False
         self.redirect_paths: set[str] = set()
+        self.delays: dict[str, float] = {}
 
     def handle(self, method: str, path: str, headers: dict, body: dict | None) -> tuple[int, dict, dict]:
         self.requests.append({"method": method, "path": path, "headers": headers, "body": body})
+        time.sleep(self.delays.get(path, 0))
         if path in self.redirect_paths:
             return 302, {}, {"Location": "http://127.0.0.1:1/elsewhere"}
         if headers.get("Authorization") != f"Bearer {self.token}":
@@ -205,29 +208,38 @@ class FakeCtx:
 
 
 class HermesSession:
-    """Stands in for ``gateway.session_context.get_session_env`` and ``platform_gate_env``."""
+    """Stands in for ``gateway.session_context.bound_session_env``, ``platform_gate_env`` and
+    ``agent.delegation_context.is_delegated_child_context``. ``vars`` holds what the turn bound."""
 
     def __init__(self):
         self.vars: dict[str, str] = {}
         self.gates: dict[str, str] = {"TELEGRAM_ALLOWED_USERS": f"{OWNER_ID},{STRANGER_ID}"}
+        self.delegated = False
 
     def telegram_turn(self, sender: str, message_id: str, chat_id: str) -> None:
         self.vars = {"HERMES_SESSION_PLATFORM": "telegram", "HERMES_SESSION_ACTOR_ID": sender,
                      "HERMES_SESSION_MESSAGE_ID": message_id, "HERMES_SESSION_CHAT_ID": chat_id,
                      "HERMES_SESSION_ID": "sess-telegram"}
 
-    def cli_turn(self, session_id: str = "sess-cli") -> None:
-        self.vars = {"HERMES_SESSION_ID": session_id}
+    def cli_turn(self, session_id: str = "sess-cli", source: str = "oneshot") -> None:
+        """What the gateway binds for a local client's turn (tui_gateway.server._set_session_context):
+        no platform, the session's creation label as source, not cron. "hermes chat -Q -q" is "oneshot"."""
+        self.vars = {"HERMES_SESSION_PLATFORM": "", "HERMES_SESSION_SOURCE": source, "HERMES_CRON_SESSION": "",
+                     "HERMES_SESSION_KEY": session_id, "HERMES_SESSION_ID": session_id}
 
 
 @pytest.fixture
 def hermes(monkeypatch):
     session = HermesSession()
     context_mod = types.ModuleType("gateway.session_context")
-    context_mod.get_session_env = lambda name, default="": session.vars.get(name, default)
+    context_mod.bound_session_env = lambda name: session.vars.get(name, "")
     shared_mod = types.ModuleType("gateway.platforms._shared")
     shared_mod.platform_gate_env = lambda name, default="": session.gates.get(name, default).strip()
+    delegation_mod = types.ModuleType("agent.delegation_context")
+    delegation_mod.is_delegated_child_context = lambda: session.delegated
     for name, module in {"gateway": types.ModuleType("gateway"),
+                         "agent": types.ModuleType("agent"),
+                         "agent.delegation_context": delegation_mod,
                          "gateway.platforms": types.ModuleType("gateway.platforms"),
                          "gateway.session_context": context_mod,
                          "gateway.platforms._shared": shared_mod}.items():

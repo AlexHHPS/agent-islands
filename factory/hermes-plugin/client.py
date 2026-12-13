@@ -13,6 +13,8 @@ DEFAULT_URL = "http://127.0.0.1:8787"
 DEFAULT_TOKEN_FILE = Path.home() / "Library" / "Application Support" / "Agent Islands" / "factory" / "token"
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 TIMEOUT_S = 15
+# The controller may wait about as long as TIMEOUT_S for a harness to confirm an interrupt.
+CANCEL_TIMEOUT_S = 45
 
 
 class FactoryError(Exception):
@@ -60,8 +62,15 @@ def _error_from_body(raw: bytes, status: int) -> FactoryError:
         return FactoryError("http_error", f"The factory answered HTTP {status}.", status)
 
 
-def request(method: str, path: str, body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-    """One JSON request; the token is read from its file on every call and sent only as a header."""
+def request(method: str, path: str, body: Optional[dict[str, Any]] = None,
+            timeout: Optional[float] = None) -> dict[str, Any]:
+    return request_status(method, path, body, timeout)[1]
+
+
+def request_status(method: str, path: str, body: Optional[dict[str, Any]] = None,
+                   timeout: Optional[float] = None) -> tuple[int, dict[str, Any]]:
+    """One JSON request, answered as ``(HTTP status, body)``; the token is read from its file on every
+    call and sent only as a header."""
     data = None if body is None else json.dumps(body).encode("utf-8")
     req = urllib.request.Request(_base_url() + path, data=data, method=method)
     req.add_header("Authorization", f"Bearer {_token()}")
@@ -69,8 +78,8 @@ def request(method: str, path: str, body: Optional[dict[str, Any]] = None) -> di
     if data is not None:
         req.add_header("Content-Type", "application/json")
     try:
-        with _OPENER.open(req, timeout=TIMEOUT_S) as resp:
-            return json.loads(resp.read().decode("utf-8") or "{}")
+        with _OPENER.open(req, timeout=timeout or TIMEOUT_S) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8") or "{}")
     except urllib.error.HTTPError as exc:
         raise _error_from_body(exc.read(), exc.code) from None
     except (urllib.error.URLError, TimeoutError, ConnectionError):

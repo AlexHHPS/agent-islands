@@ -1,5 +1,8 @@
 """Outbox: each notification is sent once, acked only after sending, and routed to its origin chat."""
 import asyncio
+import logging
+
+import pytest
 
 from conftest import FakeState
 
@@ -94,3 +97,30 @@ def test_delivery_records_the_platform_message_id_and_no_text(plugin, factory):
     assert state.get("deliveries") == [
         {"notification_id": 1, "job_id": "JOB-1", "state": "ready_for_review", "message_id": "4321"},
         {"notification_id": 2, "job_id": "JOB-2", "state": "ready_for_review", "message_id": "4321"}]
+
+
+def test_poller_survives_an_unexpected_error_and_logs_no_text(plugin, factory, caplog):
+    caplog.set_level(logging.WARNING)
+    factory.notifications = [note(1)]
+    calls = []
+
+    async def send(chat_id, text):
+        calls.append(text)
+        if len(calls) == 1:
+            raise RuntimeError(f"adapter broke while sending {text}")
+        return True
+
+    async def scenario():
+        task = asyncio.ensure_future(plugin.outbox.Outbox(FakeState(), send, lambda: "9001").run(0.01))
+        for _ in range(200):
+            if factory.acked:
+                break
+            await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
+    assert len(calls) == 2 and factory.acked == [1]
+    assert "RuntimeError" in caplog.text and "ready for review" not in caplog.text
+    assert factory.token not in caplog.text
