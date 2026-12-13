@@ -20,14 +20,14 @@ async function readJson(req){
  try{return JSON.parse(Buffer.concat(chunks).toString('utf8'))}catch{throw new HttpError(400,'invalid_json','The request body is not valid JSON.')}
 }
 
-export function createApi({store,runner,control,config,projects}){
+export function createApi({store,runner,control,config,projects,principals=()=>[]}){
  const jobOr404=key=>{const id=parseJobKey(key),row=id&&store.jobRow(id);if(!row)throw new HttpError(404,'not_found','The job does not exist.');return row};
  const routes=[
   ['GET',/^\/v1\/health$/,()=>[200,{api:'ok',db:store.get('SELECT 1 AS ok').ok===1?'ok':'error',daemon_connected:control.connected,version:control.connected&&control.health?.version||config.version,harnesses:control.harnesses}]],
   ['GET',/^\/v1\/projects$/,()=>[200,{projects:projects().map(({id,name,harnesses})=>({id,name,harnesses}))}]],
   ['POST',/^\/v1\/jobs$/,async req=>{
-   const registered=projects();store.syncProjects(registered);
-   const checked=validateJobBody(await readJson(req),{projects:registered,harnesses:control.harnesses,hasPrincipal:id=>store.hasPrincipal(id)});
+   const registered=projects(),named=principals();store.syncProjects(registered,named);
+   const checked=validateJobBody(await readJson(req),{projects:registered,harnesses:control.harnesses,hasPrincipal:id=>(id==='owner'||named.includes(id))&&store.hasPrincipal(id)});
    if(checked.error)return [400,checked];
    const {job,created}=store.createJob(checked.value);
    if(created)setImmediate(()=>runner.tick());

@@ -1,6 +1,6 @@
 name: agent-islands-factory
 version: 0.1.0
-description: "Create and follow Agent Islands factory coding jobs from Hermes: tools for the model, deterministic /jobs, /cancel, /artifacts and Telegram /status JOB-<n> commands, and Telegram notifications when a job changes state."
+description: "Create and follow Agent Islands factory coding jobs from Hermes: tools for the model, deterministic /jobs, /cancel, /artifacts and Telegram /status JOB-<n> commands, Telegram notifications when a job changes state, and a credential-gated local entry for other assistants whose requests wait for the owner's /accept and are answered by mail."
 author: Agent Islands
 requires_hermes: ">=1.0"
 provides_tools:

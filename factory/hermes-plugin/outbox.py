@@ -10,7 +10,7 @@ import asyncio
 import logging
 from typing import Any, Awaitable, Callable, Mapping, Optional
 
-from . import client
+from . import client, ingress, mailer
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +48,7 @@ class Outbox:
     def __init__(self, state: Any, send: Callable[[str, str], Awaitable[bool]],
                  home_chat: Callable[[], Optional[str]]):
         self._state, self._send, self._home_chat = state, send, home_chat
-        self._origins = Origins(state)
+        self._origins, self._mail = Origins(state), mailer.Queue(state)
 
     def _load(self) -> tuple[int, set[int]]:
         box = self._state.get("outbox") or {}
@@ -77,12 +77,30 @@ class Outbox:
                     break
                 sent.add(note_id)
                 delivered += 1
+                self._queue_mail(note)
                 self._record(note, None if result is True else str(result))
                 self._save(cursor, sent)
             await asyncio.to_thread(client.request, "POST", f"/v1/notifications/{note_id}/ack")
             cursor = note_id
             self._save(cursor, sent)
         return delivered
+
+    def _queue_mail(self, note: Mapping[str, Any]) -> None:
+        """A job an external client asked for is also reported to that client by mail."""
+        if note.get("channel") != ingress.CHANNEL:
+            return
+        client_id, request_id = ingress.split_source(str(note.get("source_message_id")))
+        self._mail.add({"client": client_id, "request_id": request_id, "job_id": str(note.get("job_id")),
+                        "state": str(note.get("state"))})
+
+    async def mail_once(self) -> int:
+        """Send the queued mail; a failed message stays queued for a later round."""
+        sent = 0
+        for item in self._mail.items():
+            result = await asyncio.to_thread(mailer.deliver, item)
+            self._mail.settle(item, retry=result is False)
+            sent += 1 if result else 0
+        return sent
 
     def _record(self, note: Mapping[str, Any], message_id: Optional[str]) -> None:
         entry = {"notification_id": int(note["id"]), "job_id": str(note.get("job_id")),
@@ -94,6 +112,7 @@ class Outbox:
         while True:
             try:
                 await self.deliver_once()
+                await self.mail_once()
             except client.FactoryError as exc:
                 logger.warning("factory outbox: %s", exc.code)
             except Exception as exc:  # one bad round must not end the poller; CancelledError is no Exception

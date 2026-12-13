@@ -110,14 +110,14 @@ def test_poller_sends_through_the_adapter_and_acks(ctx, factory, ptb):
             if factory.acked:
                 break
             await asyncio.sleep(0.02)
-        wire(ctx, app, adapter)  # a reconnect replaces the poller instead of adding a second one
+        wire(ctx, app, adapter)  # a reconnect replaces the poller and the listener instead of adding more
         await asyncio.sleep(0.05)
-        running = [t for t in ctx.tasks if not t.done()]
+        running = sorted(t.get_name().split(":")[1] for t in ctx.tasks if not t.done())
         for task in ctx.tasks:
             task.cancel()
         return running
 
-    assert len(asyncio.run(scenario())) == 1
+    assert asyncio.run(scenario()) == ["ingress", "outbox"]
     assert adapter.sent == [{"chat_id": "9001", "content": "JOB-1 is ready for review, with 2 artifacts.",
                              "reply_to": None}]
     assert factory.acked == [1]

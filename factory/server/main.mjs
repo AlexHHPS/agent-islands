@@ -1,5 +1,5 @@
 import {join} from 'node:path';
-import {loadConfig,readProjects} from './config.mjs';
+import {loadConfig,readProjects,readPrincipals} from './config.mjs';
 import {openDatabase} from './db.mjs';
 import {FactoryStore} from './store.mjs';
 import {ControlClient} from './control-client.mjs';
@@ -15,7 +15,7 @@ const project=id=>{const p=projects().find(p=>p.id===id);if(!p)throw Error(`Proj
 const control=new ControlClient(config.controlSocket);
 control.on('warning',log).on('connected',()=>log('Connected to the Islands control socket')).on('disconnected',()=>log('Islands control socket disconnected'));
 const runner=new Runner({store,control,config,project,log});
-const server=createApi({store,runner,control,config,projects});
+const server=createApi({store,runner,control,config,projects,principals:()=>readPrincipals(config.projectsFile)});
 server.on('error',error=>{log(`HTTP server failed: ${error.message}`);process.exit(1)});
 // Listening first makes a second instance exit on the port before it can touch active jobs.
 server.listen(config.port,'127.0.0.1',()=>{

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync,statSync,readFileSync} from 'node:fs';
+import {mkdtempSync,rmSync,statSync,readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {request} from 'node:http';
@@ -69,6 +69,13 @@ try{
  assert.deepEqual((await api('GET','/v1/jobs')).body.jobs.map(j=>j.id),[id]);
  writeRegistry(home,repo,{id:'second',name:'Second'});
  assert.equal((await api('POST','/v1/jobs',jobBody({project_id:'second'}))).status,201,'projects registered after start accept jobs');
+ const asGuest=()=>jobBody({project_id:'second',source:{channel:'ingress',source_message_id:crypto.randomUUID(),principal:'instinct'}});
+ assert.equal((await api('POST','/v1/jobs',asGuest())).status,400,'a principal outside the registry is refused');
+ const registry=JSON.parse(readFileSync(join(home,'projects.json'),'utf8'));
+ writeFileSync(join(home,'projects.json'),JSON.stringify({...registry,principals:['instinct']}));
+ assert.equal((await api('POST','/v1/jobs',asGuest())).status,201,'a registered client principal creates jobs');
+ writeFileSync(join(home,'projects.json'),JSON.stringify(registry));
+ assert.equal((await api('POST','/v1/jobs',asGuest())).status,400,'removing the principal revokes it at once');
  console.log('PASS factory API: bearer auth, file modes, reconnect health, validation, idempotent jobs, events pagination and path traversal');
 }finally{
  if(factory)await stopFactory(factory);

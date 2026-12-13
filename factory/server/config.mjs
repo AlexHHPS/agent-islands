@@ -42,6 +42,14 @@ export function readProjects(file){
  return projects;
 }
 
+const PRINCIPAL=/^[a-z][a-z0-9-]{1,31}$/;
+/** Principals besides the owner that may be named as a job's source, e.g. one per external client. */
+export function readPrincipals(file){
+ const principals=JSON.parse(readFileSync(file,'utf8')).principals??[];
+ if(!Array.isArray(principals)||principals.some(p=>typeof p!=='string'||!PRINCIPAL.test(p)))throw Error('projects.json principals must be lowercase ids');
+ return principals;
+}
+
 function packageVersion(){
  const candidates=[[join(here,'../../package.json'),text=>JSON.parse(text).version],[join(here,'../../../Info.plist'),text=>text.match(/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/)?.[1]]];
  for(const [file,parse] of candidates)if(existsSync(file)){const version=parse(readFileSync(file,'utf8'));if(version)return version}

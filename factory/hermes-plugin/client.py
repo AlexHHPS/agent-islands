@@ -69,8 +69,18 @@ def request(method: str, path: str, body: Optional[dict[str, Any]] = None,
 
 def request_status(method: str, path: str, body: Optional[dict[str, Any]] = None,
                    timeout: Optional[float] = None) -> tuple[int, dict[str, Any]]:
-    """One JSON request, answered as ``(HTTP status, body)``; the token is read from its file on every
-    call and sent only as a header."""
+    """One JSON request, answered as ``(HTTP status, body)``."""
+    status, raw = _open(method, path, body, timeout)
+    return status, json.loads(raw.decode("utf-8") or "{}")
+
+
+def request_bytes(path: str) -> bytes:
+    """The raw body of a GET, for an artifact's content."""
+    return _open("GET", path, None, None)[1]
+
+
+def _open(method: str, path: str, body: Optional[dict[str, Any]], timeout: Optional[float]) -> tuple[int, bytes]:
+    """The token is read from its file on every call and sent only as a header."""
     data = None if body is None else json.dumps(body).encode("utf-8")
     req = urllib.request.Request(_base_url() + path, data=data, method=method)
     req.add_header("Authorization", f"Bearer {_token()}")
@@ -79,7 +89,7 @@ def request_status(method: str, path: str, body: Optional[dict[str, Any]] = None
         req.add_header("Content-Type", "application/json")
     try:
         with _OPENER.open(req, timeout=timeout or TIMEOUT_S) as resp:
-            return resp.status, json.loads(resp.read().decode("utf-8") or "{}")
+            return resp.status, resp.read()
     except urllib.error.HTTPError as exc:
         raise _error_from_body(exc.read(), exc.code) from None
     except (urllib.error.URLError, TimeoutError, ConnectionError):

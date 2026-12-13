@@ -15,10 +15,10 @@ export class FactoryStore{
  get(sql,...args){return this.db.prepare(sql).get(...args)}
  all(sql,...args){return this.db.prepare(sql).all(...args)}
 
- syncProjects(projects){
+ syncProjects(projects,principals=[]){
   transaction(this.db,()=>{
    for(const p of projects)this.run('INSERT INTO projects VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,config=excluded.config,updated_at=excluded.updated_at',p.id,p.name,JSON.stringify(p),now());
-   this.run('INSERT OR IGNORE INTO principals VALUES(?,?)','owner',now());
+   for(const id of ['owner',...principals])this.run('INSERT OR IGNORE INTO principals VALUES(?,?)',id,now());
    this.run('INSERT OR IGNORE INTO identity_links VALUES(?,?,?,?)','local','owner','owner',now());
   });
  }

@@ -17,8 +17,8 @@ def seed_job(factory, state="ready_for_review", implementer="codex", artifacts=2
     factory.artifacts["JOB-1"] = [{"path": f"a{i}.txt", "sha256": "0" * 64, "bytes": 1} for i in range(artifacts)]
 
 
-def test_registers_the_three_commands_without_shadowing_builtin_status(ctx):
-    assert set(ctx.commands) == {"jobs", "cancel", "artifacts"}
+def test_registers_its_commands_without_shadowing_builtin_status_or_approve(ctx):
+    assert set(ctx.commands) == {"jobs", "cancel", "artifacts", "requests", "accept", "decline"}
 
 
 def test_owner_lists_jobs_from_telegram(ctx, factory):
