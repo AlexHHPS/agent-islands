@@ -14,11 +14,12 @@ if(resume&&!sessions.includes(resume)){process.stderr.write('No conversation fou
 if(!resume){sessions.push(id);writeFileSync(known,JSON.stringify(sessions))}
 out({type:'system',subtype:'init',session_id:id,cwd:process.cwd()});
 if(prompt.includes('FAIL')){process.stderr.write('fake failure\n');process.exit(3)}
-if(prompt.includes('SLOW')){
-  // Ignores SIGINT so the interrupt has to escalate; the child proves the whole group is signalled.
+if(prompt.includes('SLOW')||prompt.includes('STUBBORN')){
+  // Ignores SIGINT (and with STUBBORN also SIGTERM) so the interrupt has to escalate; the child proves the whole group is signalled.
   process.on('SIGINT',()=>{});
+  if(prompt.includes('STUBBORN'))process.on('SIGTERM',()=>{});
   const child=spawn('sleep',['120'],{stdio:'ignore'});
-  writeFileSync(join(state,'child.pid'),String(child.pid));
+  writeFileSync(join(state,'child.pid'),String(child.pid));writeFileSync(join(state,'harness.pid'),String(process.pid));
   out({type:'assistant',session_id:id,message:{content:[{type:'text',text:'working'}]}});
   setInterval(()=>{},1000);
 } else {

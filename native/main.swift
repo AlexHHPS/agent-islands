@@ -680,9 +680,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         }
     }
     func publish() {
-        let controlled = controlAgents()
+        let (controlled, controlProjects) = controlAgents()
         for id in Array(agents.keys) where agents[id]?.managed == true { agents[id]?.processRunning = sessions[id]?.process.isRunning == true }
-        let data: [String: Any] = ["projects": (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(scopedProjects))) ?? [], "allProjects": (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(projects))) ?? [], "projectWorkspaces": (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(projectWorkspaces))) ?? [], "activeWorkspaceId": activeWorkspaceId ?? "", "activeWorkspaceName": activeProjectWorkspace?.name ?? "", "backgroundSessionCount": agents.values.filter { $0.managed && !agentIsInScope($0) && sessions[$0.id]?.process.isRunning == true }.count, "agents": (try? JSONSerialization.jsonObject(with: JSONEncoder().encode((Array(agents.values) + controlled).filter { agentIsInScope($0) && $0.closedAt == nil && ($0.parentId.flatMap { agents[$0]?.closedAt } == nil) }.sorted { $0.name < $1.name }))) ?? [], "binaries": binaries, "notifications": notifications, "voice": voice, "native": true, "docker": docker, "codexSharedServer": localCodexResumeEndpoint() != nil, "profiles": profiles.filter { $0.enabled }.map { profile -> [String: Any] in var row = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(profile))) as? [String: Any] ?? [:]; row["sharedServer"] = profile.harness == "codex" && localCodexResumeEndpoint(root: URL(fileURLWithPath: profile.configRoot)) != nil; return row }, "checkpointEvidence": checkpointEvidence.filter { agents[$0.key].map(agentIsInScope) == true }, "language": AppLanguage.current, "workspaceError": workspaceError ?? ""]
+        let data: [String: Any] = ["projects": (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(scopedProjects + (activeProjectWorkspace == nil ? controlProjects : [])))) ?? [], "allProjects": (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(projects))) ?? [], "projectWorkspaces": (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(projectWorkspaces))) ?? [], "activeWorkspaceId": activeWorkspaceId ?? "", "activeWorkspaceName": activeProjectWorkspace?.name ?? "", "backgroundSessionCount": agents.values.filter { $0.managed && !agentIsInScope($0) && sessions[$0.id]?.process.isRunning == true }.count, "agents": (try? JSONSerialization.jsonObject(with: JSONEncoder().encode((Array(agents.values) + controlled).filter { agentIsInScope($0) && $0.closedAt == nil && ($0.parentId.flatMap { agents[$0]?.closedAt } == nil) }.sorted { $0.name < $1.name }))) ?? [], "binaries": binaries, "notifications": notifications, "voice": voice, "native": true, "docker": docker, "codexSharedServer": localCodexResumeEndpoint() != nil, "profiles": profiles.filter { $0.enabled }.map { profile -> [String: Any] in var row = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(profile))) as? [String: Any] ?? [:]; row["sharedServer"] = profile.harness == "codex" && localCodexResumeEndpoint(root: URL(fileURLWithPath: profile.configRoot)) != nil; return row }, "checkpointEvidence": checkpointEvidence.filter { agents[$0.key].map(agentIsInScope) == true }, "language": AppLanguage.current, "workspaceError": workspaceError ?? ""]
         // Snapshots are frequent; write only the records that changed.
         if let workspace {
             for agent in agents.values where agent.managed {
@@ -1413,17 +1413,20 @@ extension AppDelegate {
         } catch let error as ManagedSessionError { NSLog("Agent Islands control socket unavailable: %@", error.message) }
         catch { NSLog("Agent Islands control socket unavailable: %@", error.localizedDescription) }
     }
-    /// Managed control sessions appear beside the other agents, labelled with their job.
-    func controlAgents() -> [Agent] {
-        (controlServer?.controller.summaries() ?? []).map { item in
+    /// Managed control sessions appear beside the other agents, labelled with their job. A session outside every island
+    /// gets one derived for this snapshot only, so job worktrees never enter the saved projects list.
+    func controlAgents() -> (agents: [Agent], projects: [Project]) {
+        var derived: [Project] = []
+        let agents = (controlServer?.controller.summaries() ?? []).map { item -> Agent in
             let record = item.record
-            let project = matchingProject(record.projectRoot, in: projects) ?? Project(id: "observed-" + record.projectRoot, name: URL(fileURLWithPath: record.projectRoot).lastPathComponent, path: record.projectRoot)
-            if !projects.contains(where: { $0.id == project.id }) { projects.append(project) }
+            let project = matchingProject(record.projectRoot, in: projects + derived) ?? Project(id: "observed-" + record.projectRoot, name: URL(fileURLWithPath: record.projectRoot).lastPathComponent, path: record.projectRoot)
+            if !(projects + derived).contains(where: { $0.id == project.id }) { derived.append(project) }
             var agent = Agent(id: "control-" + record.id, projectId: project.id, name: record.jobId + " · " + record.harness, harness: record.harness == "claude-code" ? "claude" : record.harness, state: ["running": "active", "idle": "ready"][record.state] ?? "idle", managed: false, pid: 0)
             agent.lastTask = item.prompt.isEmpty ? nil : item.prompt
             agent.lastResponse = item.response.isEmpty ? nil : item.response
             return agent
         }
+        return (agents, derived)
     }
 }
 

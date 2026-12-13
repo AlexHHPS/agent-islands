@@ -31,6 +31,8 @@ protocol HarnessAdapter: AnyObject {
     /// Reattaches to an existing provider conversation; the next `send` continues it.
     func resume(providerSessionId: String) throws
     func close()
+    /// The harness process running now, if any; its pid is also its process group id.
+    var runningProcess: ManagedProcess? { get }
 }
 
 struct HarnessContext {
@@ -67,6 +69,15 @@ struct ManagedSessionError: Error {
 
 func clipped(_ text: String, _ limit: Int = 16_000) -> String { text.count > limit ? String(text.prefix(limit)) : text }
 
+/// When a process started, from the kernel; nil when no process has this pid. Together with the pid it names one process,
+/// so a recorded harness is never confused with an unrelated process that later reused its pid.
+func processStartTime(_ pid: pid_t) -> Double? {
+    var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride, mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+    guard pid > 0, sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0, info.kp_proc.p_pid == pid else { return nil }
+    let started = info.kp_proc.p_un.__p_starttime
+    return Double(started.tv_sec) + Double(started.tv_usec) / 1_000_000
+}
+
 /// A child process in its own process group, so an interrupt reaches everything it started.
 /// `onExit` runs once, after stdout and stderr are drained and the process has been reaped.
 /// With `keepInputOpen`, stdin stays open after `input` for `writeInput`, as long-lived JSON-RPC harnesses need.
@@ -82,6 +93,8 @@ final class ManagedProcess {
         guard pipe(&stdin) == 0 else { throw ManagedSessionError(code: "internal", message: "The harness could not be started.") }
         guard pipe(&stdout) == 0 else { close(stdin[0]); close(stdin[1]); throw ManagedSessionError(code: "internal", message: "The harness could not be started.") }
         guard pipe(&stderr) == 0 else { [stdin, stdout].joined().forEach { close($0) }; throw ManagedSessionError(code: "internal", message: "The harness could not be started.") }
+        // Close-on-exec at once, so no process the app starts by other means inherits a harness pipe.
+        for fd in stdin + stdout + stderr { _ = fcntl(fd, F_SETFD, FD_CLOEXEC) }
         var actions: posix_spawn_file_actions_t?
         var attributes: posix_spawnattr_t?
         posix_spawn_file_actions_init(&actions); posix_spawnattr_init(&attributes)
@@ -160,6 +173,12 @@ final class ManagedProcess {
     /// Signals the whole process group the harness leads.
     func signalGroup(_ signal: Int32) { if isRunning { kill(-pid, signal) } }
 
+    /// SIGTERM to the group, then SIGKILL `grace` seconds later if the harness has still not exited.
+    func terminateGroup(grace: Double = 5) {
+        signalGroup(SIGTERM)
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + grace) { [self] in signalGroup(SIGKILL) }
+    }
+
     private static func readLines(_ fd: Int32, _ onLine: (Data) -> Void) {
         var buffer = Data(), chunk = [UInt8](repeating: 0, count: 65_536)
         while true {
@@ -196,6 +215,7 @@ final class ClaudeCodeAdapter: HarnessAdapter {
     }
 
     var providerSessionId: String? { lock.lock(); defer { lock.unlock() }; return sessionId }
+    var runningProcess: ManagedProcess? { lock.lock(); defer { lock.unlock() }; return process }
     func start(prompt: String) throws { try runTurn(prompt) }
     func send(prompt: String) throws { try runTurn(prompt) }
 
@@ -209,19 +229,20 @@ final class ClaudeCodeAdapter: HarnessAdapter {
         lock.lock(); let running = process; if running != nil { interruptRequested = true }; lock.unlock()
         guard let running else { return }
         running.signalGroup(SIGINT)
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 5) { running.signalGroup(SIGTERM) }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 5) { running.terminateGroup() }
     }
 
     func close() {
         lock.lock(); let running = process; if running != nil { interruptRequested = true }; lock.unlock()
-        running?.signalGroup(SIGTERM)
+        running?.terminateGroup()
     }
 
     private func runTurn(_ prompt: String) throws {
         lock.lock(); defer { lock.unlock() }
         guard process == nil else { throw ManagedSessionError(code: "busy", message: "The session is still working on a turn.") }
         let id = sessionId ?? UUID().uuidString.lowercased()
-        var arguments = ["-p", "--output-format", "stream-json", "--verbose"] + (conversationExists ? ["--resume", id] : ["--session-id", id])
+        // dontAsk denies every tool outside --allowedTools, whatever default mode the user's own settings choose.
+        var arguments = ["-p", "--output-format", "stream-json", "--verbose"] + (conversationExists ? ["--resume", id] : ["--session-id", id]) + ["--permission-mode", "dontAsk"]
         if !context.allowedTools.isEmpty { arguments += ["--allowedTools"] + context.allowedTools }
         interruptRequested = false; streamResult = nil; stderrTail = ""
         // The prompt goes through stdin: --allowedTools takes every following argument.

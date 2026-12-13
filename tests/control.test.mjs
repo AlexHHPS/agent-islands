@@ -66,7 +66,7 @@ try{
   assert.deepEqual(a.events.map(e=>e.seq),[1,2,3,4]);
   for(const e of a.events){assert.equal(e.event,'session.event');assert.equal(e.sessionId,sessionId);assert.equal(typeof e.ts,'number')}
   let call=calls().at(-1);
-  assert.deepEqual(call.args,['-p','--output-format','stream-json','--verbose','--session-id',provider,'--allowedTools','Read','Bash(git status:*)']);
+  assert.deepEqual(call.args,['-p','--output-format','stream-json','--verbose','--session-id',provider,'--permission-mode','dontAsk','--allowedTools','Read','Bash(git status:*)']);
   assert.equal(call.cwd,realpathSync(project));assert.equal(call.prompt,'add sum');
 
   const late=client();ok(await late.request('session.subscribe',{sessionId,afterSeq:2}));
@@ -107,7 +107,41 @@ try{
   failsWith(await b.request('session.send',{sessionId,prompt:'x'}),'closed');
   assert.equal(ok(await b.request('health')).sessions,0);
   assert(!calls().some(c=>c.args.some(x=>x.includes('dangerously'))));
+  assert(calls().every(c=>c.args.join(' ').includes('--permission-mode dontAsk')),'every turn denies tools outside the allowed list');
+
+  // A harness that ignores SIGINT and SIGTERM is killed 5 s after SIGTERM; the exit still confirms the interrupt.
+  const stubborn=ok(await b.request('session.start',{...base,prompt:'STUBBORN'})).sessionId;
+  ok(await b.request('session.subscribe',{sessionId:stubborn,afterSeq:0}));
+  await b.until(e=>e.sessionId===stubborn&&e.type==='message');
+  let harness=Number(readFileSync(join(state,'harness.pid'),'utf8')),grandchild=Number(readFileSync(join(state,'child.pid'),'utf8'));
+  let t1=Date.now();const killed=ok(await b.request('session.interrupt',{sessionId:stubborn}));
+  assert.equal(killed.state,'interrupted');assert.equal(killed.exitCode,137,'SIGKILL ended the process');assert(Date.now()-t1>=9500,'SIGKILL comes 5 s after SIGTERM');
+  await new Promise(r=>setTimeout(r,200));assert(!alive(harness)&&!alive(grandchild),'the whole process group was killed');
+
+  // Closing mid-turn records the turn's result and still answers a pending interrupt.
+  const closing=ok(await b.request('session.start',{...base,prompt:'SLOW'})).sessionId;
+  ok(await b.request('session.subscribe',{sessionId:closing,afterSeq:0}));
+  await b.until(e=>e.sessionId===closing&&e.type==='message');
+  const [interruptReply,closeReply]=await Promise.all([b.request('session.interrupt',{sessionId:closing}),b.request('session.close',{sessionId:closing})]);
+  assert.equal(ok(interruptReply).state,'interrupted');assert.equal(ok(interruptReply).exitCode,143);assert.equal(ok(closeReply).state,'closed');
+  const replay=client();ok(await replay.request('session.subscribe',{sessionId:closing,afterSeq:0}));
+  assert.equal((await replay.until(e=>e.type==='result')).data.status,'interrupted','the closed session keeps its final result');
+  replay.close();
   b.close();
+
+  // A harness left running by a crashed app is killed at the next launch, and its session reopens detached.
+  const previous=readFileSync(join(state,'harness.pid'),'utf8'),d=client();
+  const orphaned=ok(await d.request('session.start',{...base,prompt:'SLOW'})).sessionId;
+  ok(await d.request('session.subscribe',{sessionId:orphaned,afterSeq:0}));
+  await d.until(e=>e.sessionId===orphaned&&e.type==='message');d.close();
+  assert.notEqual(readFileSync(join(state,'harness.pid'),'utf8'),previous);
+  harness=Number(readFileSync(join(state,'harness.pid'),'utf8'));grandchild=Number(readFileSync(join(state,'child.pid'),'utf8'));
+  server.process.removeAllListeners('exit');const crashed=new Promise(r=>server.process.once('exit',r));server.process.kill('SIGKILL');await crashed;
+  assert(alive(harness),'the harness outlives a crashed server');
+  server=await startServer();
+  await new Promise(r=>setTimeout(r,300));
+  assert(!alive(harness)&&!alive(grandchild),'the relaunched server killed the leftover harness group');
+  const e=client();assert.equal(ok(await e.request('session.list')).sessions.find(s=>s.sessionId===orphaned).state,'detached');e.close();
   await stopServer(server);server=null;
 
   // Without a claude binary the harness is reported missing and refused.
@@ -116,7 +150,7 @@ try{
   assert.equal(ok(await c.request('health')).harnesses['claude-code'],'missing');
   failsWith(await c.request('session.start',base),'harness_unavailable');
   c.close();
-  console.log('PASS control socket: private socket, health, managed claude-code turns, replay, process-group interrupt, restore and resume');
+  console.log('PASS control socket: private socket, health, managed claude-code turns, replay, process-group interrupt, restore and resume, SIGKILL escalation, close mid-turn, leftover harness killed at relaunch');
 }finally{
   if(server)await stopServer(server);
   rmSync(root,{recursive:true,force:true});

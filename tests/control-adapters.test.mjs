@@ -1,5 +1,5 @@
 import {spawn,execFileSync} from 'node:child_process';
-import {mkdtempSync,mkdirSync,rmSync,readFileSync,realpathSync,existsSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,rmSync,readFileSync,writeFileSync,realpathSync,existsSync} from 'node:fs';
 import {createConnection} from 'node:net';
 import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -131,12 +131,32 @@ async function codexChecks(a){
   ok(await a.request('session.send',{sessionId,prompt:'CRASH'}));
   failed=await resultAfter(a,seq);
   assert.equal(failed.data.status,'failed');assert.equal(failed.data.exitCode,3);assert(a.events.some(e=>e.seq>seq&&e.type==='error'&&e.data.message.includes('fake crash')));
+
+  // A thread the server cannot resume fails the turn with its error; the session keeps that thread and never starts another.
+  const threadsFile=join(codexState,'threads.json'),saved=readFileSync(threadsFile,'utf8');
+  writeFileSync(threadsFile,'{}');
+  seq=failed.seq;
+  ok(await a.request('session.send',{sessionId,prompt:'lost'}));
+  failed=await resultAfter(a,seq);
+  assert.equal(failed.data.status,'failed');assert(a.events.some(e=>e.seq>seq&&e.type==='error'&&e.data.message==='thread not found: '+threadId));
+  const starts=lines(join(codexState,'in.jsonl')).filter(m=>m.method==='thread/start').length;
+  writeFileSync(threadsFile,saved);
+  await new Promise(r=>setTimeout(r,500));
+  seq=failed.seq;
+  ok(await a.request('session.send',{sessionId,prompt:'RECALL'}));
+  failed=await resultAfter(a,seq);
+  assert.equal(failed.data.text,'first: add sum','the next turn resumes the same thread');
+  assert.equal(lines(join(codexState,'in.jsonl')).filter(m=>m.method==='thread/start').length,starts);
+  assert.equal(ok(await a.request('session.list')).sessions.find(s=>s.sessionId===sessionId).providerSessionId,threadId);
   return {sessionId,threadId,lastSeq:failed.seq};
 }
 
 async function piChecks(a){
   const realProject=realpathSync(project);
-  const base={jobId:'JOB-PI',projectRoot:project,harness:'pi',prompt:'add sum',allowedTools:[]};
+  const base={jobId:'JOB-PI',projectRoot:project,harness:'pi',prompt:'add sum',allowedTools:['Read','Edit','Bash(node --test*)']};
+  failsWith(await a.request('session.start',{...base,allowedTools:[]}),'tools_unenforceable');
+  failsWith(await a.request('session.start',{...base,allowedTools:['Bash(node --test*)','Grep']}),'tools_unenforceable');
+  assert.equal(lines(join(piState,'calls.jsonl')).length,0,'pi never starts when its tools cannot be limited');
   const started=ok(await a.request('session.start',base));
   const sessionDir=join(started.projectRoot,'.islands-pi');
   const sessionId=started.sessionId;assert.equal(started.capabilities.supportsResume,true);assert.equal(started.capabilities.supportsInterrupt,true);
@@ -148,7 +168,7 @@ async function piChecks(a){
   assert.deepEqual(a.events[1].data,{toolUseId:'p1',text:'file contents',isError:false});
   const piSession=readFileSync(join(sessionDir,'latest'),'utf8');
   assert.equal(ok(await a.request('session.list')).sessions.find(s=>s.sessionId===sessionId).providerSessionId,piSession);
-  assert.deepEqual(lines(join(piState,'calls.jsonl'))[0],{args:['--mode','rpc','--session-dir',sessionDir],cwd:realProject});
+  assert.deepEqual(lines(join(piState,'calls.jsonl'))[0],{args:['--mode','rpc','--session-dir',sessionDir,'--tools','read,edit'],cwd:realProject},'a scoped Bash pattern does not enable bash');
 
   ok(await a.request('session.send',{sessionId,prompt:'second'}));
   assert.equal((await resultAfter(a,first.seq)).data.text,'done: second');
@@ -191,7 +211,7 @@ async function resumesAfterRestart(b,{sessionId,provider,lastSeq,jobId}){
   assert.equal(resumed.state,'idle');assert.equal(resumed.providerSessionId,provider);
   ok(await b.request('session.subscribe',{sessionId,afterSeq:lastSeq}));
   ok(await b.request('session.send',{sessionId,prompt:'RECALL'}));
-  const recalled=await resultAfter(b,lastSeq);
+  const recalled=await b.until(e=>e.sessionId===sessionId&&e.type==='result'&&e.seq>lastSeq);
   assert.equal(recalled.data.text,'first: add sum','the resumed conversation remembers its first turn');
   assert.equal(ok(await b.request('session.list')).sessions.find(s=>s.sessionId===sessionId).providerSessionId,provider);
   assert.equal(ok(await b.request('session.close',{sessionId})).state,'closed');
@@ -208,7 +228,13 @@ try{
   const messages=checkCodexProtocol();
   console.log('PASS codex adapter: app-server thread/turn lifecycle, normalized events, usage, declined approvals, turn/interrupt, group-kill fallback, thread resume, failures; '+messages+' messages match the pinned protocol');
   const p=client(),pi=await piChecks(p);p.close();
-  console.log('PASS pi adapter: rpc start, normalized events, send, abort interrupt, group-kill fallback, failures, session-dir continue');
+  // A bare Bash grants pi's whole bash tool (another project, so its session-dir stays separate).
+  const bashProject=join(root,'bash-demo');mkdirSync(bashProject);
+  const q=client(),bash=ok(await q.request('session.start',{jobId:'JOB-PI2',projectRoot:bashProject,harness:'pi',prompt:'add sum',allowedTools:['Bash','read']}));
+  ok(await q.request('session.subscribe',{sessionId:bash.sessionId,afterSeq:0}));await resultAfter(q,0);
+  assert.deepEqual(lines(join(piState,'calls.jsonl')).at(-1).args.slice(-2),['--tools','bash,read']);
+  ok(await q.request('session.close',{sessionId:bash.sessionId}));q.close();
+  console.log('PASS pi adapter: rpc start, --tools from allowedTools, tools_unenforceable, normalized events, send, abort interrupt, group-kill fallback, failures, session-dir continue');
 
   await stopServer(server);
   server=await startServer();
