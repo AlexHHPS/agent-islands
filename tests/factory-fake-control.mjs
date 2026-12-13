@@ -31,17 +31,19 @@ export class FakeControl{
  count(op){return this.requests.filter(r=>r.op===op).length}
  send(socket,message){if(!socket.destroyed)socket.write(JSON.stringify(message)+'\n')}
  emit(session,type,data){
-  const event={event:'session',sessionId:session.sessionId,seq:++session.seq,type,data,ts:new Date().toISOString()};
+  const event={event:'session.event',sessionId:session.sessionId,seq:++session.seq,type,data,ts:new Date().toISOString()};
   session.events.push(event);
   for(const socket of session.subscribers)this.send(socket,event);
  }
- complete(sessionId,data={subtype:'success',is_error:false}){
+ complete(sessionId,data={status:'completed',exitCode:0,text:'Done.'}){
   const session=this.sessions.get(sessionId);
   this.agent(session.projectRoot);
-  this.emit(session,'message',{text:'Done.'});
-  session.state='completed';this.emit(session,'result',data);
+  this.emit(session,'message',{role:'assistant',text:'Done.'});
+  session.state='idle';this.emit(session,'result',data);
  }
  forget(){this.sessions.clear()}
+ /** What Islands does to its sessions when the app quits and reopens. */
+ detachAll(){for(const s of this.sessions.values())if(s.state!=='closed')s.state='detached'}
  handle(socket,request){
   this.requests.push(request);
   const ok=result=>this.send(socket,{id:request.id,ok:true,result}),fail=(code,message)=>this.send(socket,{id:request.id,ok:false,error:{code,message}});
@@ -52,21 +54,22 @@ export class FakeControl{
     if(this.harnesses[request.harness]!=='available')return fail('harness_unavailable','missing');
     const s={sessionId:randomUUID(),providerSessionId:randomUUID(),jobId:request.jobId,projectRoot:request.projectRoot,harness:request.harness,allowedTools:request.allowedTools,state:'running',seq:0,events:[],subscribers:new Set()};
     this.sessions.set(s.sessionId,s);ok({sessionId:s.sessionId,providerSessionId:s.providerSessionId,state:s.state});
-    this.emit(s,'message',{text:'Working on it.'});
+    this.emit(s,'message',{role:'assistant',text:'Working on it.'});
     if(!this.hold)setTimeout(()=>this.complete(s.sessionId),50);
     return;
    }
    case 'session.subscribe':
     if(!session)return fail('not_found','unknown session');
     session.subscribers.add(socket);socket.on('close',()=>session.subscribers.delete(socket));
-    ok({sessionId:session.sessionId});
+    ok({sessionId:session.sessionId,seq:session.seq});
     for(const e of session.events)if(e.seq>request.afterSeq)this.send(socket,e);
     return;
    case 'session.interrupt':
     if(!session)return fail('not_found','unknown session');
+    if(session.state!=='running')return fail('not_running','no turn to interrupt');
     if(this.interrupt!=='confirm')return fail('interrupt_unconfirmed','process still running');
-    session.state='interrupted';this.emit(session,'exit',{code:null,signal:'SIGINT'});
-    return ok({sessionId:session.sessionId,state:'interrupted'});
+    session.state='interrupted';this.emit(session,'result',{status:'interrupted',exitCode:130});
+    return ok({sessionId:session.sessionId,state:'interrupted',exitCode:130});
    case 'session.list':return ok({sessions:[...this.sessions.values()].map(({sessionId,providerSessionId,jobId,projectRoot,state,seq})=>({sessionId,providerSessionId,jobId,projectRoot,state,seq}))});
    default:return fail('unknown_op',request.op);
   }

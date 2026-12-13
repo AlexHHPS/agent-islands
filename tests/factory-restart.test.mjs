@@ -58,8 +58,23 @@ try{
  assert.equal(count("SELECT COUNT(*) AS n FROM notification_outbox WHERE state='blocked'"),1);
  await until(d.id,'implementing');
  assert.equal((await api('POST',`/v1/jobs/${c.id}/cancel`)).body.job.state,'cancelled','a blocked job without a live session can be cancelled');
- assert.equal(count('SELECT COUNT(*) AS n FROM attempts'),4);
- console.log('PASS factory restart: reconciliation keeps one job, attempt and session; waits for the app; ambiguous sessions become blocked');
+ // The app quit mid-turn (sessions reopen detached, no result): the turn is lost, so blocked rather than guessed.
+ fake.complete(sessionOf(d.id).sessionId);await until(d.id,'ready_for_review');
+ const e=(await api('POST','/v1/jobs',jobBody())).body.job;
+ await until(e.id,'implementing');
+ await stopFactory(factory,'SIGKILL');fake.detachAll();
+ factory=await startFactory(home,sock);
+ assert.match((await until(e.id,'blocked')).reason,/stopped before finishing/);
+
+ // The turn finished while factory-control was down and the app then restarted: the replayed result completes the job.
+ const f=(await api('POST','/v1/jobs',jobBody())).body.job;
+ await until(f.id,'implementing');
+ await stopFactory(factory,'SIGKILL');fake.complete(sessionOf(f.id).sessionId);fake.detachAll();
+ factory=await startFactory(home,sock);
+ await until(f.id,'ready_for_review');
+ assert.equal(count('SELECT COUNT(*) AS n FROM attempts'),6);
+ assert.equal(fake.count('session.start'),6,'one session per job across every restart');
+ console.log('PASS factory restart: reconciliation keeps one job, attempt and session; waits for the app; sessions lost or stopped mid-turn become blocked');
 }finally{
  if(factory)await stopFactory(factory);
  if(fake?.server.listening)await fake.close();

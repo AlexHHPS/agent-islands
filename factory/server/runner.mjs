@@ -9,7 +9,6 @@ import {followSession,untilConnected,BlockedError} from './session-follow.mjs';
 const HEARTBEAT_MS=5000,INTERRUPT_TIMEOUT_MS=15000;
 class JobFailure extends Error{}
 const CANCELLED='The job was cancelled on request.';
-const isError=data=>data?.is_error===true||/^error/.test(String(data?.subtype??''));
 
 /** Drives one job at a time through preparing → implementing → validating → ready_for_review. */
 export class Runner{
@@ -50,8 +49,8 @@ export class Runner{
  async interruptSession(jobId,session){
   try{await this.control.request('session.interrupt',{sessionId:session.session_id},INTERRUPT_TIMEOUT_MS)}
   catch(error){
-   // An unknown session has no process left to stop; anything else leaves the harness possibly running.
-   if(error.code!=='not_found'){this.store.addEvent(jobId,'cancel_pending',{reason:error.message});return false}
+   // Islands answers not_found or not_running only when no harness process is left; anything else may leave it running.
+   if(!['not_found','not_running'].includes(error.code)){this.store.addEvent(jobId,'cancel_pending',{reason:error.message});return false}
   }
   this.store.addEvent(jobId,'interrupt_confirmed',{sessionId:session.session_id});
   return true;
@@ -120,7 +119,7 @@ export class Runner{
   }
   const result=await followSession({store:this.store,control:this.control,jobId:row.id,sessionId:session.session_id,signal,verify:resume});
   if(this.store.jobRow(row.id).cancel_requested){this.store.endStep(step,'cancelled');this.store.transition(row.id,'cancelled',{reason:CANCELLED});return}
-  if(isError(result))throw new JobFailure('The agent session ended with an error.');
+  if(result?.status!=='completed')throw new JobFailure(result?.status==='interrupted'?'The agent session was interrupted before finishing.':'The agent session ended with an error.');
   const base=this.store.attempt(row.id).base_sha,resultSha=await commitPending(this.workspace(attempt),row.title);
   if(resultSha===base)throw new JobFailure('The agent finished without changing the project.');
   this.store.updateAttempt(attempt.id,{resultSha});
