@@ -15,10 +15,13 @@ clang -Wall -Wextra -O2 -arch "$ARCH" -mmacosx-version-min=14.0 native/pty.c -o 
 swiftc -swift-version 5 -O -target "$ARCH-apple-macosx14.0" native/main.swift native/Conversations.swift native/Intelligence.swift native/Workspace.swift native/Operations.swift native/ProjectWorkspaces.swift native/Browser.swift native/AgentState.swift native/TerminalOutput.swift native/QAClient.swift native/AIConfiguration.swift native/Localization.swift native/Settings.swift native/Activity.swift native/ManagedSession.swift native/CodexAdapter.swift native/PiAdapter.swift native/Control.swift -o "$APP/Contents/MacOS/Agent Islands" -framework Cocoa -framework WebKit -framework UserNotifications -framework AVFoundation -framework Speech -framework Security -framework LocalAuthentication -lsqlite3
 cp native/Info.plist "$APP/Contents/Info.plist"
 # Record the commit the bundle was built from, so an installed app can be traced to its source.
-/usr/libexec/PlistBuddy -c "Add :AIBuildRevision string $(git rev-parse HEAD)" "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Add :AIBuildRevision string $(git rev-parse HEAD 2>/dev/null || echo unknown)" "$APP/Contents/Info.plist"
 cp -R native/es.lproj native/en.lproj "$APP/Contents/Resources/"
 cp -R ui "$APP/Contents/Resources/"
-cp -R factory "$APP/Contents/Resources/"
+# Ship the daemon, its launchd files and the plugin sources; tests and Python caches stay out of the bundle.
+mkdir -p "$APP/Contents/Resources/factory"
+cp -R factory/server factory/launchd "$APP/Contents/Resources/factory/"
+rsync -a --exclude tests --exclude pytest.ini --exclude __pycache__ --exclude .pytest_cache factory/hermes-plugin "$APP/Contents/Resources/factory/"
 mkdir -p "$APP/Contents/Resources/licenses"
 cp LICENSE NOTICE THIRD_PARTY_NOTICES.md "$APP/Contents/Resources/licenses/"
 cp config/runtime.json "$APP/Contents/Resources/qa/runtime/manifest.json"
