@@ -21,11 +21,26 @@ def test_local_client_turns_act_for_the_owner(ctx, factory, hermes, source):
         "principal": "owner"}
 
 
+def test_a_gateway_local_session_acts_for_the_owner(ctx, factory, hermes):
+    # What the gateway binds for "hermes chat -Q -q" on this machine (seen live).
+    hermes.vars = {"HERMES_SESSION_PLATFORM": "local", "HERMES_SESSION_CHAT_ID": "local-0a1b2c",
+                   "HERMES_SESSION_KEY": "agent:main:local:dm:local-0a1b2c", "HERMES_SESSION_ID": "s1"}
+    assert call(ctx, "job_create", CREATE)["job"]["id"] == "JOB-1"
+    assert factory.requests[-1]["body"]["source"]["channel"] == "local"
+    assert factory.requests[-1]["body"]["source"]["principal"] == "owner"
+
+
 @pytest.mark.parametrize("bound", [
     {},  # a thread or task that inherited no turn context
     {"HERMES_SESSION_PLATFORM": "", "HERMES_SESSION_SOURCE": "", "HERMES_CRON_SESSION": ""},
     {"HERMES_SESSION_PLATFORM": "", "HERMES_SESSION_SOURCE": "oneshot", "HERMES_CRON_SESSION": "1"},
     {"HERMES_SESSION_PLATFORM": "local", "HERMES_SESSION_ACTOR_ID": OWNER_ID},  # a detached chat's turn
+    {"HERMES_SESSION_PLATFORM": "local", "HERMES_SESSION_CHAT_ID": "20261213_tg_1",
+     "HERMES_SESSION_KEY": "agent:main:detached:20261213_tg_1"},  # a Telegram chat's detached conversation
+    {"HERMES_SESSION_PLATFORM": "local", "HERMES_SESSION_CHAT_ID": "cron:j1:e1",
+     "HERMES_SESSION_KEY": "agent:main:local:dm:cron:j1:e1"},  # a cron run's session
+    {"HERMES_SESSION_PLATFORM": "local", "HERMES_SESSION_CHAT_ID": "local-ffff",
+     "HERMES_SESSION_KEY": "agent:main:local:dm:local-0a1b2c"},  # a route that is not this session's
     {"HERMES_SESSION_PLATFORM": "api_server", "HERMES_SESSION_SOURCE": "cli"},
     {"HERMES_SESSION_PLATFORM": "discord", "HERMES_SESSION_ACTOR_ID": OWNER_ID},
     {"HERMES_SESSION_SOURCE": "local"},

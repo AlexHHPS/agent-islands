@@ -17,6 +17,10 @@ POLL_INTERVAL_S = 10.0
 # Hermes' built-in /status keeps its name; only "/status JOB-<n>" on Telegram is answered here.
 STATUS_RE = re.compile(r"^/status(?:@\w+)?\s+(JOB-\d+)\s*$")
 
+# The route the gateway itself gives a session opened from this machine ("hermes chat", the TUI): its last
+# slot is the session's own chat id. A Telegram chat's detached conversation and a cron run have other routes.
+LOCAL_ROUTE_RE = re.compile(r"^agent:[^:]+:local:dm:(local-[0-9a-f]+)$")
+
 _poller: Optional[asyncio.Task] = None
 
 
@@ -33,6 +37,9 @@ def _surface() -> str:
     if _session("HERMES_CRON_SESSION") == "1" or is_delegated_child_context():
         return ""
     platform = _session("HERMES_SESSION_PLATFORM")
+    if platform == "local":
+        route = LOCAL_ROUTE_RE.match(_session("HERMES_SESSION_KEY"))
+        return "cli" if route and route.group(1) == _session("HERMES_SESSION_CHAT_ID") else ""
     if platform:
         return platform if platform == "telegram" else ""
     return _session("HERMES_SESSION_SOURCE")
