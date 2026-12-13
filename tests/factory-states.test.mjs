@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict';
+import {STATES,canTransition,assertTransition} from '../factory/server/states.mjs';
+import {validateJobBody} from '../factory/server/validate.mjs';
+import {isSafeArtifactPath,recipeCommand} from '../factory/server/artifacts.mjs';
+
+const valid=[['queued','preparing'],['queued','cancelled'],['preparing','implementing'],['implementing','validating'],['validating','ready_for_review'],['validating','failed'],['implementing','blocked'],['implementing','cancelled'],['blocked','cancelled']];
+for(const [from,to] of valid)assert(canTransition(from,to),`${from} -> ${to} must be allowed`);
+const invalid=[['queued','implementing'],['queued','ready_for_review'],['preparing','validating'],['implementing','ready_for_review'],['ready_for_review','queued'],['failed','preparing'],['cancelled','queued'],['blocked','implementing'],['validating','queued']];
+for(const [from,to] of invalid)assert(!canTransition(from,to),`${from} -> ${to} must be rejected`);
+for(const terminal of ['ready_for_review','failed','cancelled'])assert(STATES.every(to=>!canTransition(terminal,to)),`${terminal} is terminal`);
+assert.throws(()=>assertTransition('queued','validating'),{code:'invalid_transition'});
+
+const projects=[{id:'factory-demo',harnesses:['claude-code','codex']}];
+const context={projects,harnesses:{'claude-code':'available',codex:'missing',pi:'missing'},hasPrincipal:id=>id==='owner'};
+const body=(overrides={})=>({project_id:'factory-demo',title:'Add sum',prompt:'Add sum(a,b)',base_commit:null,execution:{implementer:'claude-code'},source:{channel:'local',source_message_id:'m1',principal:'owner'},idempotency_key:'k1',...overrides});
+assert.equal(validateJobBody(body(),context).value.execution.implementer,'claude-code');
+const rejects=[
+ [body({project_id:'other'}),/not registered/],
+ [body({execution:{implementer:'pi'}}),/does not allow/],
+ [body({execution:{implementer:'codex'}}),/not available/],
+ [body({execution:{implementer:'gpt'}}),/must be one of/],
+ [body({base_commit:'--upload-pack=x'}),/commit hash/],
+ [body({source:{channel:'local',source_message_id:'m1',principal:'stranger'}}),/principal/],
+ [body({idempotency_key:''}),/idempotency_key/],
+ [body({title:' '}),/title/],
+ [[],/JSON object/],
+];
+for(const [input,message] of rejects)assert.match(validateJobBody(input,context).error.message,message);
+assert.equal(validateJobBody(body({repo:'/etc',execution:{implementer:'claude-code',reviewer:'codex'}}),context).value.repo,undefined,'paths and extra fields never come from the body');
+
+for(const path of ['checks/test.log','manifest.json','diff.patch'])assert(isSafeArtifactPath(path),path);
+for(const path of ['../token','checks/../../token','/etc/passwd','a//b','..','a\\..\\b',''])assert(!isSafeArtifactPath(path),path);
+assert.deepEqual(recipeCommand('node --test'),[process.execPath,['--test']],'node recipes use the bundled runtime, not PATH');
+
+console.log('PASS factory states: transition table, job body validation, artifact paths and recipe command');
