@@ -84,3 +84,13 @@ def test_without_destination_nothing_is_sent_or_acked(plugin, factory):
 def test_message_has_no_code_or_paths(plugin):
     text = plugin.outbox.notification_text({**note(1), "diff": "print('x')", "log": "/tmp/x.log"})
     assert text == "JOB-1 is ready for review, with 3 artifacts."
+
+
+def test_delivery_records_the_platform_message_id_and_no_text(plugin, factory):
+    state = FakeState()
+    factory.notifications = [note(1), note(2, job_id="JOB-2")]
+    box, sender = make(plugin, state, ok="4321")
+    asyncio.run(box.deliver_once())
+    assert state.get("deliveries") == [
+        {"notification_id": 1, "job_id": "JOB-1", "state": "ready_for_review", "message_id": "4321"},
+        {"notification_id": 2, "job_id": "JOB-2", "state": "ready_for_review", "message_id": "4321"}]

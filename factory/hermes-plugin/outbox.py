@@ -2,7 +2,7 @@
 
 Durable state (the plugin's ``ctx.state``): ``outbox.cursor`` is the last acked notification id,
 ``outbox.sent`` the ids already sent whose ack has not been confirmed yet (re-acked, never re-sent),
-and ``origins`` the Telegram chat each job was created from.
+``deliveries`` the platform message id of the most recent sends (ids only, no text), and ``origins`` the Telegram chat each job was created from.
 """
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from . import client
 logger = logging.getLogger(__name__)
 
 ORIGINS_KEPT = 500
+DELIVERIES_KEPT = 50
 
 
 def notification_text(note: Mapping[str, Any]) -> str:
@@ -41,7 +42,8 @@ class Origins:
 
 
 class Outbox:
-    """``send(chat_id, text) -> bool`` is the platform send; ``home_chat()`` the fallback destination."""
+    """``send(chat_id, text)`` is the platform send: falsy on failure, else True or the platform message id;
+    ``home_chat()`` is the fallback destination."""
 
     def __init__(self, state: Any, send: Callable[[str, str], Awaitable[bool]],
                  home_chat: Callable[[], Optional[str]]):
@@ -69,16 +71,24 @@ class Outbox:
                 if not chat_id:
                     logger.warning("factory outbox: no Telegram destination for notification %s", note_id)
                     break
-                if not await self._send(str(chat_id), notification_text(note)):
+                result = await self._send(str(chat_id), notification_text(note))
+                if not result:
                     logger.warning("factory outbox: send failed for notification %s; retrying later", note_id)
                     break
                 sent.add(note_id)
                 delivered += 1
+                self._record(note, None if result is True else str(result))
                 self._save(cursor, sent)
             await asyncio.to_thread(client.request, "POST", f"/v1/notifications/{note_id}/ack")
             cursor = note_id
             self._save(cursor, sent)
         return delivered
+
+    def _record(self, note: Mapping[str, Any], message_id: Optional[str]) -> None:
+        entry = {"notification_id": int(note["id"]), "job_id": str(note.get("job_id")),
+                 "state": str(note.get("state")), "message_id": message_id}
+        kept = list(self._state.get("deliveries") or [])[-(DELIVERIES_KEPT - 1):]
+        self._state.set("deliveries", kept + [entry])
 
     async def run(self, interval_s: float) -> None:
         while True:

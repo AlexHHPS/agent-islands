@@ -101,8 +101,11 @@ def start_outbox(ctx: Any, adapter: Any) -> asyncio.Task:
     """One poller per process, restarted when the adapter (re)connects."""
     global _poller
 
-    async def send(chat_id: str, text: str) -> bool:
-        return bool(getattr(await adapter.send(chat_id, text), "success", False))
+    async def send(chat_id: str, text: str) -> Any:
+        result = await adapter.send(chat_id, text)
+        if not getattr(result, "success", False):
+            return False
+        return str(getattr(result, "message_id", "") or "") or True
 
     def home_chat() -> Optional[str]:
         home = getattr(getattr(adapter, "config", None), "home_channel", None)
