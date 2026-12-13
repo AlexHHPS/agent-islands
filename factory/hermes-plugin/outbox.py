@@ -66,6 +66,10 @@ class Outbox:
             note_id = int(note["id"])
             if note_id <= cursor:
                 continue
+            if note_id not in sent and self._quiet(note):
+                sent.add(note_id)
+                self._queue_mail(note)
+                self._save(cursor, sent)
             if note_id not in sent:
                 chat_id = self._origins.chat_for(str(note.get("job_id"))) or self._home_chat()
                 if not chat_id:
@@ -84,6 +88,13 @@ class Outbox:
             cursor = note_id
             self._save(cursor, sent)
         return delivered
+
+    def _quiet(self, note: Mapping[str, Any]) -> bool:
+        """A client's low or medium risk job goes back to that client only; the owner is not messaged."""
+        if note.get("channel") != ingress.CHANNEL:
+            return False
+        request = ingress.Requests(self._state).find(*ingress.split_source(str(note.get("source_message_id"))))
+        return bool(request) and request.get("risk") in ingress.QUIET
 
     def _queue_mail(self, note: Mapping[str, Any]) -> None:
         """A job an external client asked for is also reported to that client by mail."""

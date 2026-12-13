@@ -32,13 +32,13 @@ class Caller:
 
 @dataclass(frozen=True)
 class Gate:
-    """Live identity inputs, read at call time: the allowlist CSV and identity_links."""
+    """Live identity inputs, read at call time: a platform's allowlist CSV and identity_links."""
 
-    allowed_users: Callable[[], str]
+    allowed_users: Callable[[str], str]
     links: Callable[[], Mapping[str, str]]
 
     def principal(self, caller: Caller) -> Optional[str]:
-        return identity.resolve_principal(caller.surface, caller.sender_id, self.allowed_users(), self.links())
+        return identity.resolve_principal(caller.surface, caller.sender_id, self.allowed_users(caller.surface), self.links())
 
 
 def idempotency_key(caller: Caller, body: Mapping[str, Any]) -> tuple[str, str]:

@@ -4,10 +4,13 @@
     ingress_admin.py add instinct --email inbox@example.com --project factory-demo
     ingress_admin.py remove instinct
     ingress_admin.py smtp --host smtp.example.com --port 587 --user me@example.com --from me@example.com
+    ingress_admin.py risk            (asks for the TypeSafe key; "risk --off" turns it off)
     ingress_admin.py list
 
 "add" prints the client's credential once; only its SHA-256 is stored. The mail password is read from
-the terminal, never from the command line.
+and the TypeSafe key are read from the terminal, never from the command line. With "risk" set, Jev
+classifies each request: low and medium run at once, major runs and tells the owner, critical (or no
+confident answer) waits for the owner. Without it, every request waits.
 """
 from __future__ import annotations
 
@@ -58,6 +61,9 @@ def main(argv: list[str]) -> int:
     smtp.add_argument("--port", type=int, default=587)
     smtp.add_argument("--user", default="")
     smtp.add_argument("--from", dest="sender", required=True)
+    jev = commands.add_parser("risk")
+    jev.add_argument("--min-confidence", type=float, default=0.6)
+    jev.add_argument("--off", action="store_true")
     commands.add_parser("list")
     args = parser.parse_args(argv)
 
@@ -68,6 +74,19 @@ def main(argv: list[str]) -> int:
         for client_id, entry in clients.items():
             print(f"{client_id}\tprojects={','.join(entry['projects'])}\temail={entry.get('email') or '-'}")
         print(f"mail: {'set' if settings.get('smtp') else 'not set'}")
+        print(f"risk: {'Jev' if settings.get('risk') else 'off (every request waits for the owner)'}")
+        return 0
+    if args.command == "risk":
+        if args.off:
+            _write(file, {k: v for k, v in settings.items() if k != "risk"})
+            print("Risk assessment off: every request waits for the owner.")
+            return 0
+        key_file = HOME / "jev-key"
+        fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(getpass.getpass("TypeSafe API key: ").strip() + "\n")
+        _write(file, {**settings, "risk": {"key_file": str(key_file), "min_confidence": args.min_confidence}})
+        print("Jev risk assessment on.")
         return 0
     if args.command == "smtp":
         password = getpass.getpass("Mail password (empty for none): ") if args.user else ""

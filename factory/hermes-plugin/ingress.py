@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Mapping, Optional
 from urllib.parse import parse_qs, quote, urlsplit
 
-from . import client, ingress_config
+from . import client, ingress_config, risk
 from .factory_ops import IMPLEMENTERS
 
 logger = logging.getLogger(__name__)
@@ -135,12 +135,20 @@ def _checked(who: ingress_config.Client, body: Any) -> dict[str, Any]:
             "implementer": implementer}
 
 
+# Jev's level decides: these run at once, "major" also tells the owner, anything else waits for the owner.
+RUNS_UNATTENDED = ("low", "medium", "major")
+QUIET = ("low", "medium")
+
+
 def announcement(entry: Mapping[str, Any]) -> str:
-    """What the owner reads before deciding: the whole prompt, every client line quoted so that none of
-    them can pass for this message's own header or for a command."""
+    """What the owner reads: the whole prompt, every client line quoted so that none of them can pass
+    for this message's own header or for a command. A request that already runs asks for nothing."""
     quoted = "\n".join(QUOTE + line for line in [entry["title"], "", *entry["prompt"].splitlines()])
-    return (f"R-{entry['n']} · {entry['client']} asks for a {entry['implementer']} job in {entry['project_id']}\n\n"
-            f"{quoted}\n\n/accept R-{entry['n']} or /decline R-{entry['n']}")
+    head = f"R-{entry['n']} · {entry['client']} · {entry['implementer']} job in {entry['project_id']}"
+    if entry.get("job_id"):
+        return f"{head}\nRisk: {entry['risk']}. Started as {entry['job_id']}; /cancel {entry['job_id']} stops it.\n\n{quoted}"
+    return (f"{head}\nRisk: {entry.get('risk') or 'not assessed'}. Waiting for you.\n\n{quoted}\n\n"
+            f"/accept R-{entry['n']} or /decline R-{entry['n']}")
 
 
 class Ingress:
@@ -174,7 +182,7 @@ class Ingress:
         if method == "GET" and url.path == "/v1/projects":
             return 200, {"projects": self._projects(who)}
         if method == "POST" and url.path == "/v1/requests":
-            return self._create(who, body)
+            return self._create(who, body, settings)
         route = REQUEST_ROUTE_RE.match(url.path)
         entry = route and REQUEST_ID_RE.match(route.group(1)) and self._requests.find(who.id, route.group(1))
         if not entry:
@@ -191,7 +199,7 @@ class Ingress:
     def _projects(self, who: ingress_config.Client) -> list[dict[str, Any]]:
         return [p for p in client.request("GET", "/v1/projects").get("projects", []) if p.get("id") in who.projects]
 
-    def _create(self, who: ingress_config.Client, body: bytes) -> tuple[int, Any]:
+    def _create(self, who: ingress_config.Client, body: bytes, settings: ingress_config.Settings) -> tuple[int, Any]:
         try:
             fields = _checked(who, json.loads(body.decode("utf-8")))
         except ValueError:
@@ -208,12 +216,35 @@ class Ingress:
             if not self._requests.admit(who.id, datetime.now(timezone.utc)):
                 raise Refused(429, "too_many_requests", "Too many requests in the last hour.")
             entry = self._requests.add(fields)
-        self.announce(announcement(entry))
+        entry = self._triage(entry, settings)
+        if entry["status"] == PENDING or entry.get("risk") not in QUIET:
+            self.announce(announcement(entry))
         return 202, {"request": self._view(entry)}
+
+    def _triage(self, entry: Mapping[str, Any], settings: ingress_config.Settings) -> dict[str, Any]:
+        """Asks Jev and starts the job when the level allows it; without a confident answer, or when the
+        factory cannot start it, the request waits for the owner."""
+        verdict = risk.assess(entry, settings.risk)
+        with _lock:
+            current = self._requests.find(entry["client"], entry["request_id"]) or dict(entry)
+            if current["status"] != PENDING:
+                return current
+            if verdict is None:
+                return self._requests.update(current, risk=None)
+            current = self._requests.update(current, risk=verdict["level"], risk_confidence=verdict["confidence"])
+            if verdict["level"] not in RUNS_UNATTENDED:
+                return current
+            try:
+                job = self._start(current)
+            except client.FactoryError as exc:
+                logger.warning("factory ingress: could not start an assessed request (%s)", exc.code)
+                return current
+            return self._requests.update(current, status=APPROVED, job_id=job["id"])
 
     def _view(self, entry: Mapping[str, Any]) -> dict[str, Any]:
         view = {"request_id": entry["request_id"], "status": entry["status"], "project_id": entry["project_id"],
-                "title": entry["title"], "job_id": entry["job_id"], "result_sha": None, "reason": None}
+                "title": entry["title"], "job_id": entry["job_id"], "risk": entry.get("risk"),
+                "result_sha": None, "reason": None}
         if entry["job_id"]:
             job = client.request("GET", client.job_path(entry["job_id"]))["job"]
             view.update(status=job.get("state"), result_sha=job.get("result_sha"), reason=job.get("reason"))
@@ -242,7 +273,8 @@ class Ingress:
         pending = self._requests.pending()
         if not pending:
             return "No requests are waiting."
-        return "\n".join(f"R-{r['n']} · {r['client']} · {r['project_id']} · {r['title']}" for r in pending)
+        return "\n".join(f"R-{r['n']} · {r['client']} · {r['project_id']} · risk {r.get('risk') or 'not assessed'} · "
+                         f"{r['title']}" for r in pending)
 
     def decide_text(self, raw_args: str, accept: bool) -> str:
         match = NUMBER_RE.match((raw_args or "").strip())

@@ -29,7 +29,7 @@ try{
  assert.equal(offline.status,400,'no job while the app is closed');assert.match(offline.body.error.message,/not available/);
 
  fake=await new FakeControl(sock,{hold:true}).listen();
- health=await waitFor(async()=>{const h=(await api('GET','/v1/health')).body;return h.daemon_connected&&h},'reconnect to the control socket');
+ health=await waitFor(async()=>{const h=(await api('GET','/v1/health')).body;return h.daemon_connected&&h.version==='9.9.9-fake'&&h},'reconnect to the control socket and its health');
  assert.equal(health.version,'9.9.9-fake');assert.equal(health.harnesses.codex,'available');assert.equal(health.harnesses.pi,'missing');
  assert.deepEqual((await api('GET','/v1/projects')).body,{projects:[{id:'factory-demo',name:'Factory demo',harnesses:['claude-code','codex','pi']}]});
 
@@ -50,8 +50,8 @@ try{
  assert.equal(start.harness,'claude-code');assert.equal(start.jobId,id);assert.deepEqual(start.allowedTools,['Read','Edit','Write','Bash(node --test*)']);
  assert(start.projectRoot.startsWith(join(home,'workspaces',id)),'the session runs in the job worktree, never the registry repo');
 
- const all=(await api('GET',`/v1/jobs/${id}/events`)).body.events;
- assert(all.length>=4);assert.deepEqual(all.map(e=>e.seq),all.map((_,i)=>i+1));
+ const all=await waitFor(async()=>{const e=(await api('GET',`/v1/jobs/${id}/events`)).body.events;return e.length>=4&&e},'the first four events');
+ assert.deepEqual(all.map(e=>e.seq),all.map((_,i)=>i+1));
  assert.equal(all[0].type,'created');
  const page=(await api('GET',`/v1/jobs/${id}/events?after=2`)).body.events;
  assert.deepEqual(page.map(e=>e.seq),all.slice(2).map(e=>e.seq),'after= returns only later events');
