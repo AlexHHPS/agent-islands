@@ -276,6 +276,34 @@ class Entry:
                    "email": f"{name}@clients.example"} for name, token in self.tokens.items()}}
         self.save()
 
+    def with_jev(self, tmp_path, monkeypatch, plugin, level="low", confidence=0.9, status=200):
+        """Turns risk assessment on against a stand-in for TypeSafe that answers ``level``."""
+        door = self
+        door.jev = {"level": level, "confidence": confidence, "status": status, "calls": []}
+
+        class Jev(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                door.jev["calls"].append({"authorization": self.headers["Authorization"], "body": body})
+                data = json.dumps({"model": body["model"], "answers": {"risk": {
+                    "type": "choice", "choice": door.jev["level"], "confidence": door.jev["confidence"]}}}).encode()
+                self.send_response(door.jev["status"])
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Jev)
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        monkeypatch.setattr(plugin.risk, "URL", f"http://127.0.0.1:{server.server_address[1]}/v1/systemone")
+        key_file = tmp_path / "jev-key"
+        key_file.write_text("typesafe-key-for-tests\n")
+        self.settings["risk"] = {"key_file": str(key_file), "min_confidence": 0.6}
+        self.save()
+        return server
+
     def save(self, mode: int = 0o600) -> None:
         self.file.write_text(json.dumps(self.settings))
         self.file.chmod(mode)

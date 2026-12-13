@@ -44,10 +44,18 @@ class Smtp:
 
 
 @dataclass(frozen=True)
+class Risk:
+    """How to ask Jev: the file that holds the TypeSafe key, and the least confidence that counts."""
+    key_file: str
+    min_confidence: float
+
+
+@dataclass(frozen=True)
 class Settings:
     port: int
     clients: tuple[Client, ...]
     smtp: Optional[Smtp]
+    risk: Optional[Risk] = None
 
     def client(self, client_id: str) -> Optional[Client]:
         return next((c for c in self.clients if c.id == client_id), None)
@@ -87,6 +95,12 @@ def _smtp(raw: Any) -> Optional[Smtp]:
                 str(raw.get("password") or ""), _text(raw["from"]))
 
 
+def _risk(raw: Any) -> Optional[Risk]:
+    if not isinstance(raw, Mapping) or not _text(raw.get("key_file")):
+        return None
+    return Risk(_text(raw["key_file"]), float(raw.get("min_confidence", 0.6)))
+
+
 def load() -> Optional[Settings]:
     """The settings, or None when the entry is not set up. A file other users can read is refused."""
     file = path()
@@ -99,7 +113,8 @@ def load() -> Optional[Settings]:
         if None in clients:
             logger.warning("factory ingress: %s has an invalid client entry", file.name)
             return None
-        return Settings(int(raw.get("port") or DEFAULT_PORT), tuple(clients), _smtp(raw.get("smtp")))
+        return Settings(int(raw.get("port") or DEFAULT_PORT), tuple(clients), _smtp(raw.get("smtp")),
+                        _risk(raw.get("risk")))
     except FileNotFoundError:
         return None
     except (OSError, ValueError, AttributeError, TypeError):

@@ -33,11 +33,11 @@ def test_a_request_waits_for_the_owner_and_is_announced_once(plugin, factory, en
     assert status == 202 and reply["request"]["status"] == "pending_approval" and reply["request"]["job_id"] is None
     again, repeated = door.handle("POST", "/v1/requests", entry.auth(), entry.body())
     assert again == 200 and repeated["already_received"] is True
-    assert said == ["R-1 · instinct asks for a claude-code job in factory-demo\n\n│ Add the Unassigned filter\n│ \n"
+    assert said == ["R-1 · instinct · claude-code job in factory-demo\nRisk: not assessed. Waiting for you.\n\n│ Add the Unassigned filter\n│ \n"
                     "│ Add the Unassigned filter\n│ \n│ Acceptance criteria:\n│ - Show only unassigned tasks\n\n"
                     "/accept R-1 or /decline R-1"]
     assert factory.job_rows() == 0
-    assert door.pending_text() == "R-1 · instinct · factory-demo · Add the Unassigned filter"
+    assert door.pending_text() == "R-1 · instinct · factory-demo · risk not assessed · Add the Unassigned filter"
 
 
 @pytest.mark.parametrize("changes, status", [
@@ -64,8 +64,8 @@ def test_accepting_creates_one_job_for_the_client_principal(plugin, factory, ent
     factory.jobs["JOB-1"].update(state="ready_for_review", result_sha="abc1234")
     _, reply = door.handle("GET", "/v1/requests/req-104", entry.auth(), b"")
     assert reply["request"] == {"request_id": "req-104", "status": "ready_for_review", "project_id": "factory-demo",
-                                "title": "Add the Unassigned filter", "job_id": "JOB-1", "result_sha": "abc1234",
-                                "reason": None}
+                                "title": "Add the Unassigned filter", "job_id": "JOB-1", "risk": None,
+                                "result_sha": "abc1234", "reason": None}
 
 
 def test_declining_starts_nothing_and_tells_the_client(plugin, factory, entry):
@@ -130,7 +130,7 @@ def test_the_owner_reads_everything_that_will_run(plugin, factory, entry):
     prompt = [r["body"] for r in factory.requests if r["path"] == "/v1/jobs"][0]["prompt"]
     lines = said[0].splitlines()
     assert all(("│ " + line) in lines for line in prompt.splitlines())
-    assert [line for line in lines if line.startswith(("/", "R-"))] == [lines[0], lines[-1]]
+    assert [line for line in lines if not line.startswith("│") and line] == [lines[0], lines[1], lines[-1]]
 
 
 def test_a_client_cannot_flood_the_owner_or_erase_other_clients(plugin, factory, entry, monkeypatch):

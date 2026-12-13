@@ -46,9 +46,10 @@ def _surface() -> str:
     return _session("HERMES_SESSION_SOURCE")
 
 
-def _allowed_users() -> str:
+def _allowed_users(platform: str) -> str:
     from gateway.platforms._shared import platform_gate_env
-    return platform_gate_env("TELEGRAM_ALLOWED_USERS")
+    name = (platform or "").strip().upper()
+    return platform_gate_env(f"{name}_ALLOWED_USERS") if name.isidentifier() else ""
 
 
 def tool_caller() -> Caller:
@@ -59,7 +60,14 @@ def tool_caller() -> Caller:
 
 
 def command_caller(platform: str, source: Any) -> Caller:
-    """Identity of a slash command from the gateway's SessionSource (None outside the gateway)."""
+    """Identity of a slash command: the messaging sender from the gateway's SessionSource, or, with no
+    sender (a local client), whatever session this command's turn bound."""
+    if source is None:
+        bound = tool_caller()
+        # A classic CLI outside the gateway binds nothing; only then does the dispatcher's own label count.
+        if bound.surface or _session("HERMES_SESSION_PLATFORM") or _session("HERMES_CRON_SESSION") == "1":
+            return bound
+        return Caller(surface=platform or "")
     return Caller(surface=platform or "", sender_id=str(getattr(source, "user_id", "") or ""),
                   message_id=str(getattr(source, "message_id", "") or ""),
                   chat_id=str(getattr(source, "chat_id", "") or ""))

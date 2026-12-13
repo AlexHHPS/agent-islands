@@ -22,8 +22,9 @@ The principal comes from the platform's sender id, never from message text:
 
 - A tool call is `owner` only when its turn bound a local client session: the CLI (including
   `hermes chat -q`), the TUI or the Desktop.
-- A Telegram sender must be listed in `TELEGRAM_ALLOWED_USERS` (a `*` wildcard does not count) **and**
-  linked in the plugin settings as `telegram:<numeric user id>: <principal>`.
+- A messaging sender must be listed in its platform's `<PLATFORM>_ALLOWED_USERS` (a `*` wildcard does not
+  count) **and** linked in the plugin settings as `<platform>:<sender id>: <principal>`. Tools for the model
+  stay limited to Telegram and local sessions; the commands work on any linked platform.
 - Anyone else, other platforms, cron runs, delegated subagents and calls with no bound session are refused
   before any request reaches the factory.
 
@@ -55,9 +56,17 @@ A cloud assistant never gets the factory token. It talks to a small listener the
   `~/Library/Application Support/Agent Islands/factory/ingress.json` (owner-only; a looser mode is refused).
   The file is read on every request, so removing a client revokes it at once. The client, its projects and
   its return address come from that file, never from the request.
-- A request starts nothing. The owner gets it in the Telegram home chat and answers `/accept R-<n>` or
-  `/decline R-<n>` (`/requests` lists the waiting ones; Hermes keeps `/approve` for itself). Only then is a job
-  created, with the client as its principal and `ingress` as its channel. A client sees only its own requests.
+- With risk assessment on (`ingress_admin.py risk`), Jev (TypeSafe's decision model) classifies each request
+  as low, medium, major or critical. Low and medium start at once and the owner is not messaged; major starts
+  and the owner is told; critical waits for the owner. Without a confident answer (Jev off, unreachable, an
+  invalid reply or one below the confidence floor) the request waits too. The request's title and prompt are
+  sent to TypeSafe for this. Jev reads text an outside assistant wrote, so its level is advice that can be
+  fooled; nothing a job produces is pushed or published either way.
+- A waiting request is shown in the Telegram home chat and decided with `/accept R-<n>` or `/decline R-<n>`
+  (`/requests` lists them; Hermes keeps `/approve` for itself) from any channel where the owner is known: a
+  local Hermes session (CLI, TUI, Desktop) or a messaging platform whose sender is in that platform's
+  `<PLATFORM>_ALLOWED_USERS` and linked as `<platform>:<id>: owner`. A client cannot decide its own request.
+- A job names the client as its principal and `ingress` as its channel. A client sees only its own requests.
 - When that job is ready for review, failed or blocked, or the request is declined, the client gets a mail
   built from a template: state, test counts, changed file names, image artifacts and a `status.json`. No code,
   no logs, no model call. A failed send is retried; mail grants nothing.
@@ -67,6 +76,7 @@ Set it up with `ingress_admin.py` (in the installed plugin directory):
 ```sh
 python3 ingress_admin.py add instinct --email <the client's inbox> --project factory-demo   # prints the credential once
 python3 ingress_admin.py smtp --host <smtp host> --port 587 --user <account> --from <address>  # asks for the password
+python3 ingress_admin.py risk     # asks for the TypeSafe key; "risk --off" makes every request wait again
 python3 ingress_admin.py list
 python3 ingress_admin.py remove instinct
 ```
