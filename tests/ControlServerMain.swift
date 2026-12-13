@@ -6,8 +6,9 @@ import Foundation
         let environment = ProcessInfo.processInfo.environment
         guard let directory = environment["AI_CONTROL_DIR"], let database = environment["AI_CONTROL_DB"] else { print("FAIL control server: AI_CONTROL_DIR and AI_CONTROL_DB are required"); exit(64) }
         signal(SIGPIPE, SIG_IGN); signal(SIGTERM, SIG_IGN)
-        let claude = environment["AI_CLAUDE_BIN"].flatMap { FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil }
-        let registry = managedHarnessRegistry(binary: { $0 == "claude" ? claude : nil }, environment: { environment })
+        // AI_CLAUDE_BIN, AI_CODEX_BIN and AI_PI_BIN point each harness at a test double; an unset or absent one is missing.
+        let binary = { (name: String) in environment["AI_\(name.uppercased())_BIN"].flatMap { FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil } }
+        let registry = managedHarnessRegistry(binary: binary, environment: { environment })
         do {
             let server = ControlServer(directory: directory, controller: ManagedSessionController(store: try ManagedSessionStore(path: database), registry: registry))
             try server.start()
