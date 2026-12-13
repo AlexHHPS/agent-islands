@@ -2,9 +2,13 @@ import Foundation
 
 /// Pi driven through `pi --mode rpc`: one long-lived process per session, JSON lines both ways.
 ///
+/// Assumed, not verified against a real Pi (none is installed here): `--tools read,edit,write,bash` limits the built-in tools Pi offers.
+/// Only bare `Read`, `Edit`, `Write` and `Bash` map to it; Pi cannot scope a tool, so a pattern such as `Bash(node --test*)`
+/// enables nothing, and a request where nothing maps is refused with tools_unenforceable.
+///
 /// Pi is not installed on the Mac this was built on, so the RPC messages below are assumed from Pi's RPC mode and
 /// exercised only against tests/fixtures/fake-pi:
-/// - launch: `pi --mode rpc --session-dir <projectRoot>/.islands-pi`, plus `--continue` to reopen the latest session there.
+/// - launch: `pi --mode rpc --session-dir <projectRoot>/.islands-pi --tools <names>`, plus `--continue` to reopen the latest session there.
 /// - stdin: `{"id","type":"get_state"}`, `{"id","type":"prompt","message"}`, `{"type":"abort"}`.
 /// - stdout responses: `{"type":"response","id","command","success","data"?,"error"?}`; `get_state` data carries `sessionId`.
 /// - stdout events: `tool_execution_start {toolCallId, toolName, args}`, `tool_execution_end {toolCallId, result:{content:[{type:"text",text}]}, isError}`,
@@ -29,6 +33,14 @@ final class PiAdapter: HarnessAdapter {
     }
 
     var providerSessionId: String? { lock.lock(); defer { lock.unlock() }; return sessionId }
+    var runningProcess: ManagedProcess? { lock.lock(); defer { lock.unlock() }; return process }
+
+    /// The Pi tool names the request's allowedTools grant, in request order.
+    static func tools(_ allowedTools: [String]) -> [String] {
+        var names: [String] = []
+        for tool in allowedTools.map({ $0.lowercased() }) where ["read", "edit", "write", "bash"].contains(tool) && !names.contains(tool) { names.append(tool) }
+        return names
+    }
     func start(prompt: String) throws { try runTurn(prompt) }
     func send(prompt: String) throws { try runTurn(prompt) }
 
@@ -48,21 +60,23 @@ final class PiAdapter: HarnessAdapter {
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 5) { [weak self] in
             guard let self else { return }
             self.lock.lock(); let stuck = self.turnActive && self.turnGeneration == generation ? self.process : nil; self.lock.unlock()
-            stuck?.signalGroup(SIGTERM)
+            stuck?.terminateGroup()
         }
     }
 
     func close() {
         lock.lock(); let running = process; if turnActive { interruptRequested = true }; lock.unlock()
-        running?.signalGroup(SIGTERM)
+        running?.terminateGroup()
     }
 
     private func runTurn(_ prompt: String) throws {
         lock.lock(); defer { lock.unlock() }
         guard !turnActive else { throw ManagedSessionError(code: "busy", message: "The session is still working on a turn.") }
         if process == nil {
+            let tools = PiAdapter.tools(context.allowedTools)
+            guard !tools.isEmpty else { throw ManagedSessionError(code: "tools_unenforceable", message: "Pi can only be limited to whole Read, Edit, Write or Bash tools; allow at least one.") }
             stderrTail = ""
-            let arguments = ["--mode", "rpc", "--session-dir", context.projectRoot + "/.islands-pi"] + (conversationExists ? ["--continue"] : [])
+            let arguments = ["--mode", "rpc", "--session-dir", context.projectRoot + "/.islands-pi", "--tools", tools.joined(separator: ",")] + (conversationExists ? ["--continue"] : [])
             process = try ManagedProcess(executable: executable, arguments: arguments, directory: context.projectRoot, environment: environment, input: Data(), keepInputOpen: true,
                                          onLine: { [weak self] in self?.receive($0) }, onStderr: { [weak self] in self?.receiveStderr($0) }, onExit: { [weak self] in self?.finish($0) })
             command(["type": "get_state"])

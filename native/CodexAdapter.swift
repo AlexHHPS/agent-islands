@@ -7,6 +7,7 @@ import Foundation
 /// Interrupt is `turn/interrupt`, confirmed by that turn's `interrupted` status; if the turn has not ended 5 s later,
 /// the process group is terminated and the exit confirms it. The sandbox is workspace-write with approvals never,
 /// so no approval request can block a headless turn; any that still arrives is declined.
+/// Codex takes no tool list: the request's allowedTools are not enforced here, the sandbox is the only limit.
 final class CodexAdapter: HarnessAdapter {
     let capabilities = HarnessCapabilities(supportsResume: true, supportsInterrupt: true, supportsInteractiveApproval: false, supportsStructuredUsage: true, supportsAttachments: false)
     var onEvent: ((String, [String: Any]) -> Void)?
@@ -26,6 +27,7 @@ final class CodexAdapter: HarnessAdapter {
     }
 
     var providerSessionId: String? { lock.lock(); defer { lock.unlock() }; return threadId }
+    var runningProcess: ManagedProcess? { lock.lock(); defer { lock.unlock() }; return server }
     func start(prompt: String) throws { try runTurn(prompt) }
     func send(prompt: String) throws { try runTurn(prompt) }
 
@@ -45,13 +47,13 @@ final class CodexAdapter: HarnessAdapter {
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 5) { [weak self] in
             guard let self else { return }
             self.lock.lock(); let stuck = self.turnActive && self.turnGeneration == generation ? self.server : nil; self.lock.unlock()
-            stuck?.signalGroup(SIGTERM)
+            stuck?.terminateGroup()
         }
     }
 
     func close() {
         lock.lock(); let running = server; if turnActive { interruptRequested = true }; lock.unlock()
-        running?.signalGroup(SIGTERM)
+        running?.terminateGroup()
     }
 
     private func runTurn(_ prompt: String) throws {
@@ -110,8 +112,9 @@ final class CodexAdapter: HarnessAdapter {
     private func responded(_ method: String, result: [String: Any], error: String?) -> [(String, [String: Any])] {
         if let error {
             guard turnActive, method != "turn/interrupt" else { return [] }
-            // Without a thread the server is of no further use; the next turn starts a fresh one.
-            if method != "turn/start" { server?.signalGroup(SIGTERM) }
+            // Without a thread the server is of no further use. The turn fails with this error and the thread id is kept,
+            // so the next turn retries the same conversation instead of silently starting another.
+            if method != "turn/start" { server?.terminateGroup() }
             return [("error", ["message": clipped(error, 4000)])] + endTurn("failed")
         }
         switch method {

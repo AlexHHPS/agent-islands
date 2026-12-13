@@ -11,6 +11,9 @@ struct ManagedSessionRecord {
     var providerSessionId: String?
     var state: String
     var seq: Int
+    /// The running harness's process group and its start time, so a relaunch can stop exactly that process.
+    var processGroup: Int32? = nil
+    var processStart: Double? = nil
     var dictionary: [String: Any] {
         ["sessionId": id, "jobId": jobId, "projectRoot": projectRoot, "harness": harness, "providerSessionId": providerSessionId ?? NSNull(), "state": state, "seq": seq, "createdAt": createdAt]
     }
@@ -26,8 +29,13 @@ final class ManagedSessionStore {
     private var db: OpaquePointer?
     init(path: String) throws {
         guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK,
-              sqlite3_exec(db, "PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, job_id TEXT NOT NULL, project_root TEXT NOT NULL, harness TEXT NOT NULL, allowed_tools TEXT NOT NULL, created_at REAL NOT NULL, provider_session_id TEXT, state TEXT NOT NULL, seq INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS events (session_id TEXT NOT NULL, seq INTEGER NOT NULL, type TEXT NOT NULL, data TEXT NOT NULL, ts REAL NOT NULL, PRIMARY KEY(session_id, seq));", nil, nil, nil) == SQLITE_OK
+              sqlite3_exec(db, "PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, job_id TEXT NOT NULL, project_root TEXT NOT NULL, harness TEXT NOT NULL, allowed_tools TEXT NOT NULL, created_at REAL NOT NULL, provider_session_id TEXT, state TEXT NOT NULL, seq INTEGER NOT NULL, process_group INTEGER, process_start REAL); CREATE TABLE IF NOT EXISTS events (session_id TEXT NOT NULL, seq INTEGER NOT NULL, type TEXT NOT NULL, data TEXT NOT NULL, ts REAL NOT NULL, PRIMARY KEY(session_id, seq));", nil, nil, nil) == SQLITE_OK
         else { throw ManagedSessionError(code: "internal", message: "The managed session database could not be opened.") }
+        // Databases from before process tracking gain its two columns.
+        if sqlite3_exec(db, "SELECT process_group FROM sessions LIMIT 0", nil, nil, nil) != SQLITE_OK,
+           sqlite3_exec(db, "ALTER TABLE sessions ADD COLUMN process_group INTEGER; ALTER TABLE sessions ADD COLUMN process_start REAL;", nil, nil, nil) != SQLITE_OK {
+            throw ManagedSessionError(code: "internal", message: "The managed session database could not be upgraded.")
+        }
         chmod(path, 0o600)
     }
     deinit { sqlite3_close(db) }
@@ -53,20 +61,22 @@ final class ManagedSessionStore {
     private func text(_ statement: OpaquePointer?, _ column: Int32) -> String? { sqlite3_column_text(statement, column).map { String(cString: $0) } }
 
     func save(_ r: ManagedSessionRecord) throws {
-        try run("INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET provider_session_id=excluded.provider_session_id, state=excluded.state, seq=excluded.seq",
-                [r.id, r.jobId, r.projectRoot, r.harness, controlJSON(r.allowedTools), r.createdAt, r.providerSessionId, r.state, r.seq])
+        try run("INSERT INTO sessions (id, job_id, project_root, harness, allowed_tools, created_at, provider_session_id, state, seq, process_group, process_start) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET provider_session_id=excluded.provider_session_id, state=excluded.state, seq=excluded.seq, process_group=excluded.process_group, process_start=excluded.process_start",
+                [r.id, r.jobId, r.projectRoot, r.harness, controlJSON(r.allowedTools), r.createdAt, r.providerSessionId, r.state, r.seq, r.processGroup.map { Int($0) }, r.processStart])
     }
     func append(_ sessionId: String, seq: Int, type: String, data: [String: Any], ts: Double) throws {
         try run("INSERT INTO events VALUES (?,?,?,?,?)", [sessionId, seq, type, controlJSON(data), ts])
     }
     func records() -> [ManagedSessionRecord] {
         var statement: OpaquePointer?, rows: [ManagedSessionRecord] = []
-        guard sqlite3_prepare_v2(db, "SELECT id, job_id, project_root, harness, allowed_tools, created_at, provider_session_id, state, seq FROM sessions ORDER BY created_at", -1, &statement, nil) == SQLITE_OK else { return [] }
+        guard sqlite3_prepare_v2(db, "SELECT id, job_id, project_root, harness, allowed_tools, created_at, provider_session_id, state, seq, process_group, process_start FROM sessions ORDER BY created_at", -1, &statement, nil) == SQLITE_OK else { return [] }
         defer { sqlite3_finalize(statement) }
         while sqlite3_step(statement) == SQLITE_ROW {
             let tools = (try? JSONSerialization.jsonObject(with: Data((text(statement, 4) ?? "[]").utf8))) as? [String] ?? []
             rows.append(ManagedSessionRecord(id: text(statement, 0) ?? "", jobId: text(statement, 1) ?? "", projectRoot: text(statement, 2) ?? "", harness: text(statement, 3) ?? "", allowedTools: tools,
-                                             createdAt: sqlite3_column_double(statement, 5), providerSessionId: text(statement, 6), state: text(statement, 7) ?? "detached", seq: Int(sqlite3_column_int64(statement, 8))))
+                                             createdAt: sqlite3_column_double(statement, 5), providerSessionId: text(statement, 6), state: text(statement, 7) ?? "detached", seq: Int(sqlite3_column_int64(statement, 8)),
+                                             processGroup: sqlite3_column_type(statement, 9) == SQLITE_NULL ? nil : sqlite3_column_int(statement, 9),
+                                             processStart: sqlite3_column_type(statement, 10) == SQLITE_NULL ? nil : sqlite3_column_double(statement, 10)))
         }
         return rows
     }
@@ -155,6 +165,7 @@ final class ManagedSessionController {
     private var adapters: [String: HarnessAdapter] = [:]
     private var subscribers: [String: [ObjectIdentifier: ControlConnection]] = [:]
     private var pendingInterrupts: [String: [([String: Any]) -> Void]] = [:]
+    private var pendingCloses: [String: [([String: Any]) -> Void]] = [:]
     private var latestText: [String: (prompt: String, response: String)] = [:]
     /// Called on the control queue after any session changes state.
     var onChange: (() -> Void)?
@@ -162,8 +173,14 @@ final class ManagedSessionController {
     init(store: ManagedSessionStore, registry: [String: HarnessRegistration]) {
         self.store = store; self.registry = registry
         for var record in store.records() {
-            // No harness process outlives the app that started it; reopened sessions wait for session.resume.
-            if !["closed", "detached"].contains(record.state) { record.state = "detached"; try? store.save(record) }
+            // No harness process outlives the app that started it: one left by a crash is killed here, but only while
+            // its pid still names the process we started. Reopened sessions wait for session.resume.
+            if let group = record.processGroup, let started = record.processStart, processStartTime(group) == started { kill(-group, SIGKILL) }
+            if record.processGroup != nil || !["closed", "detached"].contains(record.state) {
+                if record.state != "closed" { record.state = "detached" }
+                record.processGroup = nil; record.processStart = nil
+                try? store.save(record)
+            }
             records[record.id] = record
         }
     }
@@ -192,7 +209,7 @@ final class ManagedSessionController {
             let prompt = try validPrompt(body["prompt"])
             try adapter.send(prompt: prompt)
             latestText[record.id] = (prompt, "")
-            record.state = "running"; try update(record)
+            record.state = "running"; track(&record, adapter); try update(record)
             reply(record.dictionary)
         case "session.subscribe":
             let record = try openRecord(body, allowClosed: true)
@@ -208,6 +225,12 @@ final class ManagedSessionController {
         case "session.resume": reply(try resume(body))
         case "session.close":
             var record = try openRecord(body, allowClosed: true)
+            if record.state == "running", let adapter = adapters[record.id] {
+                // The turn's own result closes the session, so its outcome is recorded and pending interrupts are answered.
+                pendingCloses[record.id, default: []].append(reply)
+                adapter.close()
+                return
+            }
             adapters.removeValue(forKey: record.id)?.close()
             record.state = "closed"; try update(record)
             reply(record.dictionary)
@@ -219,8 +242,17 @@ final class ManagedSessionController {
         for id in subscribers.keys { subscribers[id]?.removeValue(forKey: ObjectIdentifier(connection)) }
     }
 
-    /// Stops every running harness when the app quits; the sessions reopen as detached.
-    func shutdown() { queue.sync { adapters.values.forEach { $0.close() }; adapters.removeAll() } }
+    /// Stops every running harness when the app quits: SIGTERM, up to 3 s to exit, then SIGKILL. The sessions reopen as detached.
+    func shutdown() {
+        let running = queue.sync { () -> [ManagedProcess] in
+            let processes = adapters.values.compactMap { $0.runningProcess }
+            adapters.values.forEach { $0.close() }; adapters.removeAll()
+            return processes
+        }
+        let deadline = Date().addingTimeInterval(3)
+        while running.contains(where: { $0.isRunning }) && Date() < deadline { usleep(50_000) }
+        running.forEach { $0.signalGroup(SIGKILL) }
+    }
 
     private func start(_ body: [String: Any]) throws -> [String: Any] {
         guard let jobId = body["jobId"] as? String, jobId.range(of: "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$", options: .regularExpression) != nil else { throw invalid("jobId must be a short identifier.") }
@@ -237,6 +269,7 @@ final class ManagedSessionController {
         let adapter = attach(registration.make(HarnessContext(jobId: jobId, projectRoot: projectRoot, allowedTools: tools, providerSessionId: nil)), to: record.id)
         try adapter.start(prompt: prompt)
         record.providerSessionId = adapter.providerSessionId
+        track(&record, adapter)
         records[record.id] = record; adapters[record.id] = adapter; latestText[record.id] = (prompt, "")
         try update(record)
         return record.dictionary.merging(["capabilities": adapter.capabilities.dictionary]) { $1 }
@@ -257,15 +290,16 @@ final class ManagedSessionController {
 
     private func attach(_ adapter: HarnessAdapter, to id: String) -> HarnessAdapter {
         adapter.onEvent = { [weak self, weak adapter] type, data in
-            self?.queue.async { if let self, let adapter, self.adapters[id] === adapter { self.received(id, type, data, providerSessionId: adapter.providerSessionId) } }
+            self?.queue.async { if let self, let adapter, self.adapters[id] === adapter { self.received(id, type, data, adapter: adapter) } }
         }
         return adapter
     }
 
-    private func received(_ id: String, _ type: String, _ data: [String: Any], providerSessionId: String?) {
+    private func received(_ id: String, _ type: String, _ data: [String: Any], adapter: HarnessAdapter) {
         guard var record = records[id] else { return }
         record.seq += 1
-        if let providerSessionId { record.providerSessionId = providerSessionId }
+        if let providerSessionId = adapter.providerSessionId { record.providerSessionId = providerSessionId }
+        track(&record, adapter)
         if type == "message", data["role"] as? String == "assistant", let text = data["text"] as? String { latestText[id]?.response = text }
         if type == "result" {
             let status = data["status"] as? String
@@ -279,7 +313,19 @@ final class ManagedSessionController {
         subscribers[id]?.values.forEach { $0.send(event) }
         if type == "result" {
             for reply in pendingInterrupts.removeValue(forKey: id) ?? [] { reply(record.dictionary.merging(["exitCode": data["exitCode"] ?? NSNull()]) { $1 }) }
+            if let closes = pendingCloses.removeValue(forKey: id) {
+                adapters.removeValue(forKey: id)?.close()
+                record.state = "closed"; try? update(record)
+                closes.forEach { $0(record.dictionary) }
+            }
         }
+    }
+
+    /// Records the harness process group running now; a turn's end clears it once its process has exited.
+    private func track(_ record: inout ManagedSessionRecord, _ adapter: HarnessAdapter) {
+        let group = adapter.runningProcess?.pid
+        guard group != record.processGroup else { return }
+        record.processGroup = group; record.processStart = group.flatMap(processStartTime)
     }
 
     private func update(_ record: ManagedSessionRecord) throws {
