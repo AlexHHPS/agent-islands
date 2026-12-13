@@ -1,0 +1,446 @@
+{
+ "$comment": "Subset of the codex app-server protocol that native/CodexAdapter.swift relies on. Generated from `codex app-server generate-json-schema --out <dir>` (codex-cli 0.177.4): method params/results (required and known property names), the notifications read, and the enums used.",
+ "requests": {
+  "initialize": {
+   "required": [
+    "clientInfo"
+   ],
+   "properties": [
+    "capabilities",
+    "clientInfo"
+   ]
+  },
+  "thread/start": {
+   "required": [],
+   "properties": [
+    "approvalPolicy",
+    "approvalsReviewer",
+    "baseInstructions",
+    "config",
+    "cwd",
+    "developerInstructions",
+    "ephemeral",
+    "model",
+    "modelProvider",
+    "personality",
+    "sandbox",
+    "serviceName",
+    "serviceTier",
+    "sessionStartSource",
+    "threadSource"
+   ]
+  },
+  "thread/resume": {
+   "required": [
+    "threadId"
+   ],
+   "properties": [
+    "approvalPolicy",
+    "approvalsReviewer",
+    "baseInstructions",
+    "config",
+    "cwd",
+    "developerInstructions",
+    "excludeTurns",
+    "model",
+    "modelProvider",
+    "personality",
+    "sandbox",
+    "serviceTier",
+    "threadId"
+   ]
+  },
+  "turn/start": {
+   "required": [
+    "input",
+    "threadId"
+   ],
+   "properties": [
+    "approvalPolicy",
+    "approvalsReviewer",
+    "clientUserMessageId",
+    "cwd",
+    "disabledPluginIds",
+    "effort",
+    "input",
+    "model",
+    "outputSchema",
+    "parentTurnId",
+    "personality",
+    "rootTurnId",
+    "sandboxPolicy",
+    "serviceTier",
+    "serviceTierForTurn",
+    "summary",
+    "threadId",
+    "toolOutput",
+    "turnTrigger"
+   ]
+  },
+  "turn/interrupt": {
+   "required": [
+    "threadId",
+    "turnId"
+   ],
+   "properties": [
+    "threadId",
+    "turnId"
+   ]
+  }
+ },
+ "responses": {
+  "initialize": {
+   "required": [
+    "codexHome",
+    "platformFamily",
+    "platformOs",
+    "userAgent"
+   ],
+   "properties": [
+    "codexHome",
+    "platformFamily",
+    "platformOs",
+    "userAgent"
+   ]
+  },
+  "thread/start": {
+   "required": [
+    "approvalPolicy",
+    "approvalsReviewer",
+    "cwd",
+    "model",
+    "modelProvider",
+    "sandbox",
+    "thread"
+   ],
+   "properties": [
+    "approvalPolicy",
+    "approvalsReviewer",
+    "cwd",
+    "disabledPluginIds",
+    "instructionSources",
+    "model",
+    "modelProvider",
+    "reasoningEffort",
+    "sandbox",
+    "serviceTier",
+    "thread"
+   ]
+  },
+  "thread/resume": {
+   "required": [
+    "approvalPolicy",
+    "approvalsReviewer",
+    "cwd",
+    "model",
+    "modelProvider",
+    "sandbox",
+    "thread"
+   ],
+   "properties": [
+    "approvalPolicy",
+    "approvalsReviewer",
+    "collaborationMode",
+    "cwd",
+    "disabledPluginIds",
+    "instructionSources",
+    "itemsBackwardsCursor",
+    "model",
+    "modelProvider",
+    "reasoningEffort",
+    "sandbox",
+    "serviceTier",
+    "thread",
+    "turnsBackwardsCursor"
+   ]
+  },
+  "turn/start": {
+   "required": [
+    "turn"
+   ],
+   "properties": [
+    "turn"
+   ]
+  },
+  "turn/interrupt": {
+   "required": [],
+   "properties": []
+  }
+ },
+ "notifications": {
+  "thread/started": {
+   "required": [
+    "thread"
+   ],
+   "properties": [
+    "thread"
+   ]
+  },
+  "turn/started": {
+   "required": [
+    "threadId",
+    "turn"
+   ],
+   "properties": [
+    "threadId",
+    "turn"
+   ]
+  },
+  "turn/completed": {
+   "required": [
+    "threadId",
+    "turn"
+   ],
+   "properties": [
+    "threadId",
+    "turn"
+   ]
+  },
+  "item/started": {
+   "required": [
+    "item",
+    "startedAtMs",
+    "threadId",
+    "turnId"
+   ],
+   "properties": [
+    "item",
+    "startedAtMs",
+    "threadId",
+    "turnId"
+   ]
+  },
+  "item/completed": {
+   "required": [
+    "completedAtMs",
+    "item",
+    "threadId",
+    "turnId"
+   ],
+   "properties": [
+    "completedAtMs",
+    "contentTokenCount",
+    "item",
+    "threadId",
+    "turnId"
+   ]
+  },
+  "error": {
+   "required": [
+    "error",
+    "threadId",
+    "turnId",
+    "willRetry"
+   ],
+   "properties": [
+    "error",
+    "threadId",
+    "turnId",
+    "willRetry"
+   ]
+  },
+  "thread/tokenUsage/updated": {
+   "required": [
+    "threadId",
+    "tokenUsage",
+    "turnId"
+   ],
+   "properties": [
+    "threadId",
+    "tokenUsage",
+    "turnId"
+   ]
+  }
+ },
+ "enums": {
+  "SandboxMode": [
+   "read-only",
+   "workspace-write",
+   "danger-full-access"
+  ],
+  "AskForApproval": [
+   "untrusted",
+   "on-request",
+   "never"
+  ],
+  "TurnStatus": [
+   "completed",
+   "interrupted",
+   "failed",
+   "inProgress"
+  ]
+ },
+ "items": {
+  "userMessage": {
+   "required": [
+    "content",
+    "id",
+    "type"
+   ],
+   "properties": [
+    "clientId",
+    "content",
+    "id",
+    "type"
+   ]
+  },
+  "agentMessage": {
+   "required": [
+    "id",
+    "text",
+    "type"
+   ],
+   "properties": [
+    "delivery",
+    "id",
+    "memoryCitation",
+    "moderation",
+    "phase",
+    "questions",
+    "text",
+    "type"
+   ]
+  },
+  "commandExecution": {
+   "required": [
+    "command",
+    "commandActions",
+    "cwd",
+    "id",
+    "status",
+    "type"
+   ],
+   "properties": [
+    "aggregatedOutput",
+    "command",
+    "commandActions",
+    "cwd",
+    "durationMs",
+    "exitCode",
+    "id",
+    "pluginId",
+    "processId",
+    "scriptPath",
+    "source",
+    "status",
+    "type"
+   ]
+  },
+  "fileChange": {
+   "required": [
+    "changes",
+    "id",
+    "status",
+    "type"
+   ],
+   "properties": [
+    "changes",
+    "id",
+    "status",
+    "type"
+   ]
+  },
+  "mcpToolCall": {
+   "required": [
+    "arguments",
+    "id",
+    "server",
+    "status",
+    "tool",
+    "type"
+   ],
+   "properties": [
+    "appContext",
+    "arguments",
+    "durationMs",
+    "environmentId",
+    "error",
+    "id",
+    "mcpAppResourceUri",
+    "mcpAppUi",
+    "pluginId",
+    "readOnlyHint",
+    "result",
+    "server",
+    "status",
+    "tool",
+    "type"
+   ]
+  }
+ },
+ "serverRequests": {
+  "item/commandExecution/requestApproval": {
+   "decisions": [
+    "accept",
+    "acceptForSession",
+    "decline",
+    "cancel"
+   ]
+  }
+ },
+ "userInputText": {
+  "required": [
+   "text",
+   "type"
+  ],
+  "properties": [
+   "text",
+   "text_elements",
+   "type"
+  ]
+ },
+ "thread": {
+  "required": [
+   "id"
+  ],
+  "properties": [
+   "agentNickname",
+   "agentRole",
+   "cliVersion",
+   "createdAt",
+   "cwd",
+   "ephemeral",
+   "forkedFromId",
+   "gitInfo",
+   "historyMode",
+   "id",
+   "model",
+   "modelProvider",
+   "name",
+   "originator",
+   "parentThreadId",
+   "path",
+   "preview",
+   "projectId",
+   "reasoningEffort",
+   "recencyAt",
+   "section",
+   "sectionEnteredAt",
+   "sessionId",
+   "source",
+   "status",
+   "threadSource",
+   "turns",
+   "updatedAt"
+  ]
+ },
+ "turn": {
+  "required": [
+   "id",
+   "items",
+   "status"
+  ],
+  "properties": [
+   "clientTurnId",
+   "completedAt",
+   "durationMs",
+   "error",
+   "id",
+   "items",
+   "itemsView",
+   "rootTurnId",
+   "startedAt",
+   "status"
+  ]
+ }
+}

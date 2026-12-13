@@ -1,0 +1,45 @@
+#!/usr/bin/env node
+// Stands in for `pi --mode rpc`: JSON lines on stdin/stdout with the message shapes native/PiAdapter.swift assumes.
+// Sessions live as files in --session-dir; --continue reopens the latest one, so a resumed session remembers earlier prompts.
+const {appendFileSync,existsSync,mkdirSync,writeFileSync,readFileSync}=require('node:fs');
+const {spawn}=require('node:child_process');
+const {randomUUID}=require('node:crypto');
+const {join}=require('node:path');
+const args=process.argv.slice(2),state=process.env.FAKE_PI_STATE;
+const value=flag=>{const i=args.indexOf(flag);return i<0?undefined:args[i+1]};
+appendFileSync(join(state,'calls.jsonl'),JSON.stringify({args,cwd:process.cwd()})+'\n');
+const dir=value('--session-dir');mkdirSync(dir,{recursive:true});
+const latest=join(dir,'latest');
+const sessionId=args.includes('--continue')&&existsSync(latest)?readFileSync(latest,'utf8'):randomUUID();
+writeFileSync(latest,sessionId);
+const file=join(dir,sessionId+'.json'),history=existsSync(file)?JSON.parse(readFileSync(file,'utf8')):[];
+const out=event=>process.stdout.write(JSON.stringify(event)+'\n');
+const assistant=(text,stopReason,extra={})=>out({type:'message_end',message:{role:'assistant',content:text?[{type:'text',text}]:[],stopReason,...extra}});
+let turn=null;
+const end=()=>{if(turn?.child)try{process.kill(turn.child)}catch{};turn=null;out({type:'agent_end',messages:[]})};
+function prompt(id,message){
+  if(turn)return out({type:'response',id,command:'prompt',success:false,error:'Agent is already streaming'});
+  out({type:'response',id,command:'prompt',success:true});
+  history.push(message);writeFileSync(file,JSON.stringify(history));
+  turn={};out({type:'agent_start'});
+  out({type:'message_end',message:{role:'user',content:[{type:'text',text:message}]}});
+  if(message.includes('CRASH')){process.stderr.write('fake crash\n');process.exit(3)}
+  if(message.includes('FAIL')){assistant('','error',{errorMessage:'fake provider failure'});return end()}
+  if(message.includes('SLOW')||message.includes('STUCK')){
+    const child=spawn('sleep',['120'],{stdio:'ignore'});turn.child=child.pid;turn.stuck=message.includes('STUCK');
+    writeFileSync(join(state,'child.pid'),String(child.pid));
+    out({type:'tool_execution_start',toolCallId:'p2',toolName:'bash',args:{command:'sleep 120'}});assistant('working','toolUse');return;
+  }
+  if(message.includes('RECALL')){assistant('first: '+history[0],'stop');return end()}
+  out({type:'tool_execution_start',toolCallId:'p1',toolName:'read',args:{path:'README.md'}});
+  out({type:'tool_execution_end',toolCallId:'p1',toolName:'read',result:{content:[{type:'text',text:'file contents'}]},isError:false});
+  assistant('done: '+message,'stop');end();
+}
+let buffer='';
+process.stdin.on('data',chunk=>{buffer+=chunk;let i;while((i=buffer.indexOf('\n'))>=0){const command=JSON.parse(buffer.slice(0,i));buffer=buffer.slice(i+1);
+  appendFileSync(join(state,'in.jsonl'),JSON.stringify(command)+'\n');
+  if(command.type==='get_state')out({type:'response',id:command.id,command:'get_state',success:true,data:{sessionId,sessionFile:file,isStreaming:!!turn}});
+  else if(command.type==='prompt')prompt(command.id,command.message);
+  else if(command.type==='abort'){out({type:'response',id:command.id,command:'abort',success:true});if(turn&&!turn.stuck){assistant('','aborted');end()}}
+  else out({type:'response',id:command.id,command:command.type,success:false,error:'unknown command'});}});
+process.stdin.on('end',()=>process.exit(0));

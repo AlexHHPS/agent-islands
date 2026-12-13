@@ -290,6 +290,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     var settingsWeb: WKWebView?
     var dragRegions: [ObjectIdentifier: DragRegions] = [:]
     var dragMonitor: Any?
+    var controlServer: ControlServer?
     var isTest = CommandLine.arguments.contains("--smoke-test") || CommandLine.arguments.contains("--smoke-codex")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -359,7 +360,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                     if fm.isExecutableFile(atPath: candidate) { found[name] = candidate; break }
                 }
             }
-            DispatchQueue.main.async { self.path = resolved; self.binaries = found; self.refreshProfiles(); self.publish(); self.scan(); self.scanDocker(); self.resumeStartupConversation() }
+            DispatchQueue.main.async { self.path = resolved; self.binaries = found; self.startControlServer(binaries: found, path: resolved); self.refreshProfiles(); self.publish(); self.scan(); self.scanDocker(); self.resumeStartupConversation() }
         }
         timer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: true) { [weak self] _ in self?.consumeEvents() }
         Timer.scheduledTimer(withTimeInterval: 7, repeats: true) { [weak self] _ in self?.scan() }
@@ -679,8 +680,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         }
     }
     func publish() {
+        let (controlled, controlProjects) = controlAgents()
         for id in Array(agents.keys) where agents[id]?.managed == true { agents[id]?.processRunning = sessions[id]?.process.isRunning == true }
-        let data: [String: Any] = ["projects": (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(scopedProjects))) ?? [], "allProjects": (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(projects))) ?? [], "projectWorkspaces": (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(projectWorkspaces))) ?? [], "activeWorkspaceId": activeWorkspaceId ?? "", "activeWorkspaceName": activeProjectWorkspace?.name ?? "", "backgroundSessionCount": agents.values.filter { $0.managed && !agentIsInScope($0) && sessions[$0.id]?.process.isRunning == true }.count, "agents": (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(Array(agents.values).filter { agentIsInScope($0) && $0.closedAt == nil && ($0.parentId.flatMap { agents[$0]?.closedAt } == nil) }.sorted { $0.name < $1.name }))) ?? [], "binaries": binaries, "notifications": notifications, "voice": voice, "native": true, "docker": docker, "codexSharedServer": localCodexResumeEndpoint() != nil, "profiles": profiles.filter { $0.enabled }.map { profile -> [String: Any] in var row = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(profile))) as? [String: Any] ?? [:]; row["sharedServer"] = profile.harness == "codex" && localCodexResumeEndpoint(root: URL(fileURLWithPath: profile.configRoot)) != nil; return row }, "checkpointEvidence": checkpointEvidence.filter { agents[$0.key].map(agentIsInScope) == true }, "language": AppLanguage.current, "workspaceError": workspaceError ?? ""]
+        let data: [String: Any] = ["projects": (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(scopedProjects + (activeProjectWorkspace == nil ? controlProjects : [])))) ?? [], "allProjects": (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(projects))) ?? [], "projectWorkspaces": (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(projectWorkspaces))) ?? [], "activeWorkspaceId": activeWorkspaceId ?? "", "activeWorkspaceName": activeProjectWorkspace?.name ?? "", "backgroundSessionCount": agents.values.filter { $0.managed && !agentIsInScope($0) && sessions[$0.id]?.process.isRunning == true }.count, "agents": (try? JSONSerialization.jsonObject(with: JSONEncoder().encode((Array(agents.values) + controlled).filter { agentIsInScope($0) && $0.closedAt == nil && ($0.parentId.flatMap { agents[$0]?.closedAt } == nil) }.sorted { $0.name < $1.name }))) ?? [], "binaries": binaries, "notifications": notifications, "voice": voice, "native": true, "docker": docker, "codexSharedServer": localCodexResumeEndpoint() != nil, "profiles": profiles.filter { $0.enabled }.map { profile -> [String: Any] in var row = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(profile))) as? [String: Any] ?? [:]; row["sharedServer"] = profile.harness == "codex" && localCodexResumeEndpoint(root: URL(fileURLWithPath: profile.configRoot)) != nil; return row }, "checkpointEvidence": checkpointEvidence.filter { agents[$0.key].map(agentIsInScope) == true }, "language": AppLanguage.current, "workspaceError": workspaceError ?? ""]
         // Snapshots are frequent; write only the records that changed.
         if let workspace {
             for agent in agents.values where agent.managed {
@@ -1387,10 +1389,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             let alert = NSAlert(); alert.messageText = active.count == 1 ? L("Hay una sesión abierta") : L("Hay {0} sesiones abiertas", active.count); alert.informativeText = L("Salir cerrará sus terminales y detendrá los agentes que has lanzado aquí."); alert.addButton(withTitle: L("Salir y cerrar sesiones")); alert.addButton(withTitle: L("Seguir trabajando"))
             if alert.runModal() != .alertFirstButtonReturn { return .terminateCancel }
         }
-        stopDictation(); for s in active { s.stop() }; return .terminateNow
+        stopDictation(); for s in active { s.stop() }; controlServer?.stop(); return .terminateNow
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { showWindow(); return true }
+}
+
+extension AppDelegate {
+    /// Serves managed harness sessions on the private control socket; harnesses resolve as at launch.
+    func startControlServer(binaries found: [String: String], path resolved: String) {
+        guard !isTest, controlServer == nil else { return }
+        var environment = ProcessInfo.processInfo.environment; environment["PATH"] = resolved
+        do {
+            let store = try ManagedSessionStore(path: support.appendingPathComponent("managed-sessions.sqlite").path)
+            let controller = ManagedSessionController(store: store, registry: managedHarnessRegistry(binary: { name in
+                // Harnesses outside the launch scan (pi) are looked up on demand, so one installed later is found without a relaunch.
+                found[name] ?? resolved.split(separator: ":").map { String($0) + "/" + name }.first { FileManager.default.isExecutableFile(atPath: $0) }
+            }, environment: { environment }))
+            controller.onChange = { [weak self] in DispatchQueue.main.async { self?.publish() } }
+            let server = ControlServer(directory: support.appendingPathComponent("control", isDirectory: true).path, controller: controller)
+            try server.start()
+            controlServer = server
+        } catch let error as ManagedSessionError { NSLog("Agent Islands control socket unavailable: %@", error.message) }
+        catch { NSLog("Agent Islands control socket unavailable: %@", error.localizedDescription) }
+    }
+    /// Managed control sessions appear beside the other agents, labelled with their job. A session outside every island
+    /// gets one derived for this snapshot only, so job worktrees never enter the saved projects list.
+    func controlAgents() -> (agents: [Agent], projects: [Project]) {
+        var derived: [Project] = []
+        let agents = (controlServer?.controller.summaries() ?? []).map { item -> Agent in
+            let record = item.record
+            let project = matchingProject(record.projectRoot, in: projects + derived) ?? Project(id: "observed-" + record.projectRoot, name: URL(fileURLWithPath: record.projectRoot).lastPathComponent, path: record.projectRoot)
+            if !(projects + derived).contains(where: { $0.id == project.id }) { derived.append(project) }
+            var agent = Agent(id: "control-" + record.id, projectId: project.id, name: record.jobId + " · " + record.harness, harness: record.harness == "claude-code" ? "claude" : record.harness, state: ["running": "active", "idle": "ready"][record.state] ?? "idle", managed: false, pid: 0)
+            agent.lastTask = item.prompt.isEmpty ? nil : item.prompt
+            agent.lastResponse = item.response.isEmpty ? nil : item.response
+            return agent
+        }
+        return (agents, derived)
+    }
 }
 
 if CommandLine.arguments.contains("--diagnose-profiles") {

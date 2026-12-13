@@ -1,0 +1,64 @@
+#!/usr/bin/env node
+// Stands in for `codex app-server` over stdio: answers the JSON-RPC methods Agent Islands uses with recorded-shape replies.
+// Logs its argv/env to calls.jsonl, every message it reads to in.jsonl and every message it writes to out.jsonl,
+// so tests can check both directions against tests/fixtures/codex-app-server-protocol.json.
+const {appendFileSync,existsSync,writeFileSync,readFileSync}=require('node:fs');
+const {spawn}=require('node:child_process');
+const {randomUUID}=require('node:crypto');
+const {join}=require('node:path');
+const state=process.env.FAKE_CODEX_STATE,record=(file,value)=>appendFileSync(join(state,file),JSON.stringify(value)+'\n');
+record('calls.jsonl',{args:process.argv.slice(2),cwd:process.cwd(),codexHome:process.env.CODEX_HOME??null});
+const known=join(state,'threads.json'),threads=existsSync(known)?JSON.parse(readFileSync(known,'utf8')):{};
+const save=()=>writeFileSync(known,JSON.stringify(threads));
+const out=message=>{record('out.jsonl',message);process.stdout.write(JSON.stringify(message)+'\n')};
+const notify=(method,params)=>out({method,params});
+let initialized=false,thread=null,active=null,serverRequests=0;const awaiting=new Map();
+const turnObject=(id,status,error=null)=>({id,items:[],itemsView:'notLoaded',status,error,startedAt:1,completedAt:status==='inProgress'?null:2,durationMs:status==='inProgress'?null:5});
+const threadObject=id=>({id,sessionId:id,cwd:process.cwd(),preview:'',ephemeral:false,modelProvider:'openai',createdAt:1,updatedAt:1,status:{type:'idle'},turns:[]});
+const settings=()=>({approvalPolicy:'never',approvalsReviewer:'user',cwd:process.cwd(),model:'fake-model',modelProvider:'openai',sandbox:{type:'workspaceWrite'}});
+const item=(method,body)=>notify(method,{item:body,threadId:thread,turnId:active.id,...(method==='item/completed'?{completedAtMs:2}:{startedAtMs:1})});
+const finish=(status,error=null)=>{const t=active;active=null;notify('turn/completed',{threadId:thread,turn:turnObject(t.id,status,error)});if(t.child)try{process.kill(t.child)}catch{}};
+function runTurn(prompt){
+  const history=threads[thread];history.push(prompt);save();
+  const user={type:'userMessage',id:randomUUID(),content:[{type:'text',text:prompt,text_elements:[]}]};
+  item('item/started',user);item('item/completed',user);
+  const say=text=>item('item/completed',{type:'agentMessage',id:randomUUID(),text});
+  if(prompt.includes('CRASH')){process.stderr.write('fake crash\n');process.exit(3)}
+  if(prompt.includes('FAIL')){notify('error',{error:{message:'fake model failure'},threadId:thread,turnId:active.id,willRetry:false});return finish('failed',{message:'fake model failure'})}
+  if(prompt.includes('SLOW')||prompt.includes('STUCK')){
+    const command={type:'commandExecution',id:'exec-1',command:'sleep 120',cwd:process.cwd(),status:'inProgress',commandActions:[]};
+    item('item/started',command);
+    const child=spawn('sleep',['120'],{stdio:'ignore'});active.child=child.pid;active.stuck=prompt.includes('STUCK');
+    writeFileSync(join(state,'child.pid'),String(child.pid));say('working');return;
+  }
+  if(prompt.includes('APPROVE')){const id='srv-'+(++serverRequests);awaiting.set(id,decision=>{say('decision: '+decision);finish('completed')});
+    return out({id,method:'item/commandExecution/requestApproval',params:{threadId:thread,turnId:active.id,itemId:'exec-2',command:'rm -rf build'}})}
+  if(prompt.includes('RECALL')){say('first: '+history[0]);return finish('completed')}
+  say('echo: '+prompt);
+  const command={type:'commandExecution',id:'exec-1',command:'git status',cwd:process.cwd(),status:'inProgress',commandActions:[]};
+  item('item/started',command);item('item/completed',{...command,status:'completed',aggregatedOutput:'nothing to commit',exitCode:0});
+  const change={type:'fileChange',id:'patch-1',changes:[{path:'sum.js',kind:{type:'add'},diff:'+export const sum=(a,b)=>a+b'}],status:'inProgress'};
+  item('item/started',change);item('item/completed',{...change,status:'completed'});
+  notify('thread/tokenUsage/updated',{threadId:thread,turnId:active.id,tokenUsage:{last:{inputTokens:3,outputTokens:2,totalTokens:5},total:{inputTokens:3,outputTokens:2,totalTokens:5},modelContextWindow:1000}});
+  say('done: '+prompt);finish('completed');
+}
+function request({id,method,params}){
+  const reply=result=>out({id,result}),fail=message=>out({id,error:{code:-32600,message}});
+  if(method==='initialize')return reply({userAgent:'fake-codex/0',codexHome:process.env.CODEX_HOME??'',platformFamily:'unix',platformOs:'macos'});
+  if(!initialized)return fail('Not initialized');
+  if(method==='thread/start'){thread=randomUUID();threads[thread]=[];save();reply({thread:threadObject(thread),...settings()});return notify('thread/started',{thread:threadObject(thread)})}
+  if(method==='thread/resume'){if(!threads[params.threadId])return fail('thread not found: '+params.threadId);thread=params.threadId;return reply({thread:threadObject(thread),...settings()})}
+  if(method==='turn/start'){
+    if(params.threadId!==thread)return fail('thread not loaded');
+    if(active)return fail('a turn is already running');
+    active={id:randomUUID()};reply({turn:turnObject(active.id,'inProgress')});notify('turn/started',{threadId:thread,turn:turnObject(active.id,'inProgress')});
+    return runTurn(params.input.map(i=>i.text).join('\n'));
+  }
+  if(method==='turn/interrupt'){reply({});if(active&&active.id===params.turnId&&!active.stuck){item('item/completed',{type:'commandExecution',id:'exec-1',command:'sleep 120',cwd:process.cwd(),status:'failed',commandActions:[],aggregatedOutput:'',exitCode:130});finish('interrupted')}return}
+  fail('unsupported method '+method);
+}
+let buffer='';
+process.stdin.on('data',chunk=>{buffer+=chunk;let i;while((i=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,i);buffer=buffer.slice(i+1);const message=JSON.parse(line);record('in.jsonl',message);
+  if(message.method==='initialized'){initialized=true;continue}
+  if(message.method)request(message);else awaiting.get(message.id)?.(message.result?.decision??'error:'+message.error?.message);}});
+process.stdin.on('end',()=>process.exit(0));
