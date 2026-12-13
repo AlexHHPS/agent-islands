@@ -22,17 +22,20 @@ export async function runRecipe(recipe,cwd,logFile,{signal,timeout=RECIPE_TIMEOU
  signal?.throwIfAborted();
  // Own process group, so stopping the recipe also stops the test processes it spawned.
  const child=spawn(command,args,{cwd,env:recipeEnvironment(),stdio:['ignore','pipe','pipe'],detached:true});
- const kill=name=>{try{process.kill(-child.pid,name)}catch(error){if(error.code!=='ESRCH')throw error}};
- let killTimer;
+ const kill=name=>{try{process.kill(-child.pid,name)}catch(error){if(error.code!=='ESRCH'&&error.code!=='EPERM')throw error}};
+ let killTimer,stopRequested=false;
  // A recipe that ignores SIGTERM is killed, so it cannot hold the single job lease.
- const stop=()=>{kill('SIGTERM');killTimer??=setTimeout(()=>kill('SIGKILL'),KILL_GRACE_MS)};
+ const stop=()=>{stopRequested=true;kill('SIGTERM');killTimer??=setTimeout(()=>kill('SIGKILL'),KILL_GRACE_MS)};
  const timer=setTimeout(stop,timeout);signal?.addEventListener('abort',stop,{once:true});
  child.stdout.pipe(log,{end:false});child.stderr.pipe(log,{end:false});
+ // Registered before waiting for exit: Node can emit close in the same tick as exit.
+ const closed=once(child,'close').then(()=>true,()=>true);
  try{
   const [code,signalName]=await Promise.race([once(child,'exit'),once(child,'error').then(([error])=>{throw error})]);
   // A helper the recipe left behind may keep the pipes open; validation stops waiting for it after a short drain.
-  const drained=await Promise.race([once(child,'close').then(()=>true),delay(PIPE_DRAIN_MS,false,{ref:false})]);
-  if(!drained){kill('SIGKILL');child.stdout.destroy();child.stderr.destroy()}
+  const drained=await Promise.race([closed,delay(PIPE_DRAIN_MS,false,{ref:false})]);
+  // A stopped recipe may leave helpers that ignore SIGTERM; none may outlive the job lease.
+  if(!drained||stopRequested){kill('SIGKILL');child.stdout.destroy();child.stderr.destroy()}
   log.write(`\n[exit ${code??signalName}]\n`);
   signal?.throwIfAborted();
   return code??1;
