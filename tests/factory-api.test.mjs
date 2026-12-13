@@ -29,7 +29,7 @@ try{
  assert.equal(offline.status,400,'no job while the app is closed');assert.match(offline.body.error.message,/not available/);
 
  fake=await new FakeControl(sock,{hold:true}).listen();
- health=await waitFor(async()=>{const h=(await api('GET','/v1/health')).body;return h.daemon_connected&&h},'reconnect to the control socket');
+ health=await waitFor(async()=>{const h=(await api('GET','/v1/health')).body;return h.daemon_connected&&h.version==='9.9.9-fake'&&h},'reconnect to the control socket and its health');
  assert.equal(health.version,'9.9.9-fake');assert.equal(health.harnesses.codex,'available');assert.equal(health.harnesses.pi,'missing');
  assert.deepEqual((await api('GET','/v1/projects')).body,{projects:[{id:'factory-demo',name:'Factory demo',harnesses:['claude-code','codex','pi']}]});
 
