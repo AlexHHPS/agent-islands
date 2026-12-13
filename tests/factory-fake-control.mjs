@@ -16,7 +16,7 @@ export async function waitFor(fn,label,timeout=20000){
 export class FakeControl{
  constructor(path,{harnesses={'claude-code':'available',codex:'available',pi:'missing'},hold=false,interrupt='confirm',agent=writeSum}={}){
   Object.assign(this,{path,harnesses,hold,interrupt,agent});
-  this.sessions=new Map();this.requests=[];this.clients=new Set();
+  this.sessions=new Map();this.requests=[];this.clients=new Set();this.startDelay=0;this.closeFails=false;
  }
  async listen(){
   rmSync(this.path,{force:true});
@@ -43,7 +43,7 @@ export class FakeControl{
  }
  forget(){this.sessions.clear()}
  /** What Islands does to its sessions when the app quits and reopens. */
- detachAll(){for(const s of this.sessions.values())if(s.state!=='closed')s.state='detached'}
+ detachAll(){for(const s of this.sessions.values())if(!s.closed)s.state='detached'}
  handle(socket,request){
   this.requests.push(request);
   const ok=result=>this.send(socket,{id:request.id,ok:true,result}),fail=(code,message)=>this.send(socket,{id:request.id,ok:false,error:{code,message}});
@@ -53,7 +53,7 @@ export class FakeControl{
    case 'session.start':{
     if(this.harnesses[request.harness]!=='available')return fail('harness_unavailable','missing');
     const s={sessionId:randomUUID(),providerSessionId:randomUUID(),jobId:request.jobId,projectRoot:request.projectRoot,harness:request.harness,allowedTools:request.allowedTools,state:'running',seq:0,events:[],subscribers:new Set()};
-    this.sessions.set(s.sessionId,s);ok({sessionId:s.sessionId,providerSessionId:s.providerSessionId,state:s.state});
+    this.sessions.set(s.sessionId,s);setTimeout(()=>ok({sessionId:s.sessionId,providerSessionId:s.providerSessionId,state:s.state}),this.startDelay);
     this.emit(s,'message',{role:'assistant',text:'Working on it.'});
     if(!this.hold)setTimeout(()=>this.complete(s.sessionId),50);
     return;
@@ -66,11 +66,16 @@ export class FakeControl{
     return;
    case 'session.interrupt':
     if(!session)return fail('not_found','unknown session');
+    if(session.closed)return fail('closed','the session is closed');
     if(session.state!=='running')return fail('not_running','no turn to interrupt');
     if(this.interrupt!=='confirm')return fail('interrupt_unconfirmed','process still running');
     session.state='interrupted';this.emit(session,'result',{status:'interrupted',exitCode:130});
     return ok({sessionId:session.sessionId,state:'interrupted',exitCode:130});
-   case 'session.list':return ok({sessions:[...this.sessions.values()].map(({sessionId,providerSessionId,jobId,projectRoot,state,seq})=>({sessionId,providerSessionId,jobId,projectRoot,state,seq}))});
+   case 'session.close':
+    if(!session)return fail('not_found','unknown session');
+    if(this.closeFails)return fail('internal','close failed');
+    session.closed=true;return ok({sessionId:session.sessionId,state:'closed'});
+   case 'session.list':return ok({sessions:[...this.sessions.values()].map(({sessionId,providerSessionId,jobId,projectRoot,state,seq,closed})=>({sessionId,providerSessionId,jobId,projectRoot,state:closed?'closed':state,seq}))});
    default:return fail('unknown_op',request.op);
   }
  }

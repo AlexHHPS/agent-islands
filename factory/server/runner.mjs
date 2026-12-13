@@ -3,12 +3,15 @@ import {transaction} from './db.mjs';
 import {jobKey,attemptDir} from './store.mjs';
 import {addWorktree,commitPending,resolveCommit,diff} from './git.mjs';
 import {runRecipe,writeManifest} from './artifacts.mjs';
-import {writeFileSync,mkdirSync} from 'node:fs';
+import {writeFileSync,mkdirSync,existsSync,realpathSync} from 'node:fs';
+import {setTimeout as delay} from 'node:timers/promises';
+import {TERMINAL_STATES} from './states.mjs';
 import {followSession,untilConnected,BlockedError} from './session-follow.mjs';
 
-const HEARTBEAT_MS=5000,INTERRUPT_TIMEOUT_MS=15000;
+const HEARTBEAT_MS=5000,INTERRUPT_TIMEOUT_MS=15000,CANCEL_WAIT_MS=2000,CLOSE_TIMEOUT_MS=5000;
 class JobFailure extends Error{}
 const CANCELLED='The job was cancelled on request.';
+const realPath=path=>existsSync(path)?realpathSync(path):path;
 
 /** Drives one job at a time through preparing → implementing → validating → ready_for_review. */
 export class Runner{
@@ -39,9 +42,19 @@ export class Runner{
   this.store.setCancelRequested(jobId);
   this.store.addEvent(jobId,'cancel_requested',{state:row.state});
   const attempt=this.store.attempt(jobId),session=attempt&&this.store.session(attempt.id);
-  if(session&&session.state!=='completed'&&['implementing','blocked'].includes(row.state)&&!await this.interruptSession(jobId,session))return this.store.job(jobId);
-  if(this.active?.jobId===jobId){this.abort.abort(Error(CANCELLED));await this.active.done}
-  if(!['ready_for_review','failed','cancelled'].includes(this.store.jobRow(jobId).state))this.store.transition(jobId,'cancelled',{reason:CANCELLED});
+  // A blocked job reached that state because Islands reported no running turn, so it moves to cancelled without an interrupt.
+  if(session&&session.state!=='completed'&&row.state==='implementing'&&!await this.interruptSession(jobId,session))return this.store.job(jobId);
+  const active=this.active;
+  if(active?.jobId===jobId){
+   this.abort.abort(Error(CANCELLED));
+   // The request answers within a bounded time; the job becomes cancelled once its last process has stopped.
+   if(!await Promise.race([active.done.then(()=>true),delay(CANCEL_WAIT_MS,false,{ref:false})])){
+    this.store.addEvent(jobId,'cancel_pending',{reason:'The job is still stopping its running step.'});
+    return this.store.job(jobId);
+   }
+  }
+  if(!TERMINAL_STATES.includes(this.store.jobRow(jobId).state))this.store.transition(jobId,'cancelled',{reason:CANCELLED});
+  await this.closeSession(jobId);
   return this.store.job(jobId);
  }
 
@@ -49,11 +62,24 @@ export class Runner{
  async interruptSession(jobId,session){
   try{await this.control.request('session.interrupt',{sessionId:session.session_id},INTERRUPT_TIMEOUT_MS)}
   catch(error){
-   // Islands answers not_found or not_running only when no harness process is left; anything else may leave it running.
-   if(!['not_found','not_running'].includes(error.code)){this.store.addEvent(jobId,'cancel_pending',{reason:error.message});return false}
+   const pending=reason=>{this.store.addEvent(jobId,'cancel_pending',{reason});return false};
+   if(error.code==='not_running'){
+    // After an app relaunch the session is detached: the app no longer holds the process, so it cannot vouch that it ended.
+    const listed=await this.control.request('session.list').then(r=>r.sessions?.find(s=>s.sessionId===session.session_id),()=>null);
+    if(!listed||['running','detached'].includes(listed.state))return pending('Agent Islands cannot confirm that the agent session stopped.');
+   }
+   else if(error.code!=='not_found')return pending(error.message);
   }
   this.store.addEvent(jobId,'interrupt_confirmed',{sessionId:session.session_id});
   return true;
+ }
+
+ /** Removes a finished job's session from the app; a failure leaves the job state as it is. */
+ async closeSession(jobId){
+  const attempt=this.store.attempt(jobId),session=attempt&&this.store.session(attempt.id);
+  if(!session||!TERMINAL_STATES.includes(this.store.jobRow(jobId).state))return;
+  try{await this.control.request('session.close',{sessionId:session.session_id},CLOSE_TIMEOUT_MS)}
+  catch(error){this.log(`${jobKey(jobId)} session close failed: ${error.message}`)}
  }
 
  tick(){
@@ -63,7 +89,7 @@ export class Runner{
  }
  run(jobId,resume=false){
   this.abort=new AbortController();
-  this.active={jobId,done:this.drive(jobId,this.abort.signal,resume).finally(()=>{this.active=null;this.abort=null;setImmediate(()=>this.tick())})};
+  this.active={jobId,done:this.drive(jobId,this.abort.signal,resume).finally(()=>this.closeSession(jobId)).finally(()=>{this.active=null;this.abort=null;setImmediate(()=>this.tick())})};
   return this.active.done;
  }
 
@@ -81,8 +107,9 @@ export class Runner{
   }catch(error){
    const row=this.store.jobRow(jobId);
    if(!['preparing','implementing','validating'].includes(row.state))return;
-   if(row.cancel_requested)this.store.transition(jobId,'cancelled',{reason:CANCELLED});
-   else if(error instanceof BlockedError)this.store.transition(jobId,'blocked',{reason:error.message});
+   // A session the app lost or stopped mid-turn stays blocked even with a cancel pending: only the operator's cancel of the blocked job ends it.
+   if(error instanceof BlockedError)this.store.transition(jobId,'blocked',{reason:error.message});
+   else if(row.cancel_requested)this.store.transition(jobId,'cancelled',{reason:CANCELLED});
    else{
     this.log(`${jobKey(jobId)} failed: ${error.stack}`);
     this.store.addEvent(jobId,'error',{message:String(error.message).slice(0,2000)});
@@ -108,7 +135,8 @@ export class Runner{
   if(!session){
    await untilConnected(this.control,signal);
    // A restart between session.start and saving its id must adopt the app's session instead of opening a second one.
-   const started=(resume&&(await this.control.request('session.list')).sessions?.find(s=>s.jobId===jobKey(row.id)))||await this.control.request('session.start',{jobId:jobKey(row.id),projectRoot:this.workspace(attempt),harness:row.implementer,prompt:row.prompt,allowedTools:project.allowedTools});
+   const root=realPath(this.workspace(attempt));
+   const started=(resume&&(await this.control.request('session.list')).sessions?.find(s=>s.jobId===jobKey(row.id)&&realPath(s.projectRoot)===root))||await this.control.request('session.start',{jobId:jobKey(row.id),projectRoot:this.workspace(attempt),harness:row.implementer,prompt:row.prompt,allowedTools:project.allowedTools});
    this.store.saveSession(attempt.id,{sessionId:started.sessionId,harness:row.implementer,providerSessionId:started.providerSessionId,state:started.state});
    session=this.store.session(attempt.id);
    // A cancel that arrived while session.start was in flight found no session to interrupt.
