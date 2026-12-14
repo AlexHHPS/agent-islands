@@ -14,11 +14,12 @@ export function validateJobBody(body,{projects,harnesses,profiles=[],hasPrincipa
  if(!isText(title))return bad('title is required (up to 200 characters).');
  if(!isText(prompt,MAX_TEXT))return bad(`prompt is required (up to ${MAX_TEXT} characters).`);
  if(base_commit!==null&&!(typeof base_commit==='string'&&/^[0-9a-f]{7,40}$/i.test(base_commit)))return bad('base_commit must be a commit hash or null.');
- const implementer=execution?.implementer;
+ // A job that names no implementer runs on the project's own, or on Claude Code.
+ const implementer=execution?.implementer??project.implementer??'claude-code';
  if(!HARNESSES.includes(implementer))return bad(`execution.implementer must be one of ${HARNESSES.join(', ')}.`);
  if(!project.harnesses.includes(implementer))return bad(`The project does not allow the ${implementer} harness.`);
  if(harnesses[implementer]!=='available')return bad(`The ${implementer} harness is not available in Agent Islands right now.`);
- const requested=execution.profile??null;
+ const requested=execution?.profile??null;
  if(requested!==null&&!isProfile(requested))return bad('execution.profile must be a profile id such as claude-work.');
  // A project default names one harness's profile; a job on another harness runs without it.
  const fallback=project.profile??null,elsewhere=fallback!==null&&profiles.some(p=>p.id===fallback&&p.harness!==implementer);

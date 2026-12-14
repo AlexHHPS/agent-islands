@@ -61,6 +61,7 @@ def test_a_client_cannot_choose_a_profile(plugin, factory, entry):
     _, listed = door.handle("GET", "/v1/projects", entry.auth(), b"")
     assert listed["projects"] == [{"id": "factory-demo", "name": "factory-demo",
                                    "harnesses": ["claude-code", "codex", "pi", "vibe", "hermes"],
+                                   "implementer": "claude-code",
                                    "implementers": ["claude-code", "codex", "vibe"]}]  # no profile names
     assert door.handle("POST", "/v1/requests", entry.auth(), entry.body(choose_profile=True, profile="claude-work"))[0] == 400
     assert plugin.ingress_config.load().client("instinct").choose_profile is False  # only ingress.json sets it
@@ -102,6 +103,16 @@ def test_a_client_the_owner_allowed_chooses_a_profile(plugin, factory, entry):
     entry.save()
     assert door.decide_text("R-3", True) == "R-3 cannot start: its client may no longer choose a profile."
     assert factory.job_rows() == 2
+
+
+def test_a_request_without_an_implementer_runs_on_the_projects_own(plugin, factory, entry):
+    door, _, _ = make(plugin)
+    factory.implementer = "codex"
+    status, _ = door.handle("POST", "/v1/requests", entry.auth(), entry.body())
+    assert status == 202
+    door.decide_text("R-1", True)
+    created = [r["body"] for r in factory.requests if r["method"] == "POST" and r["path"] == "/v1/jobs"]
+    assert created[-1]["execution"] == {"implementer": "codex"}
 
 
 def test_a_profile_the_factory_refuses_at_start_leaves_the_request_waiting(plugin, factory, entry, tmp_path, monkeypatch):

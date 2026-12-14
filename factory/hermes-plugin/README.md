@@ -23,7 +23,7 @@ The plugin uses the Python standard library only and runs no shell.
 A job runs under one Agent Islands profile, so under that profile's account and configuration. The factory
 sends `execution.profile` in the job body when the tool call names one; otherwise the project's default
 applies, and with no default the harness runs as it does without profiles. In the factory's `projects.json`
-a project may set `"profile": "claude-work"` (its default) and `"profiles": ["claude-work", "claude-personal"]`
+a project may set `"implementer": "codex"` (the harness of a job that names none; Claude Code otherwise), `"profile": "claude-work"` (its default) and `"profiles": ["claude-work", "claude-personal"]`
 (the only ones it accepts; without the list, any profile the app reports for the harness). The factory refuses
 a job whose profile the project does not accept, or that Agent Islands does not report as enabled for the
 job's harness. A project default that belongs to another harness does not apply: such a job runs without a

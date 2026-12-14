@@ -104,17 +104,17 @@ class FactoryOps:
         return self.tool(caller, lambda principal: self._create(caller, principal, args))
 
     def _create(self, caller: Caller, principal: str, args: Mapping[str, Any]) -> dict[str, Any]:
-        implementer = args.get("implementer") or "claude-code"
+        implementer = args.get("implementer") or None
         profile = args.get("profile") or None
         fields = {name: args.get(name) for name in ("project_id", "title", "prompt")}
-        if implementer not in IMPLEMENTERS:
+        if implementer is not None and implementer not in IMPLEMENTERS:
             raise client.FactoryError("bad_request", f"implementer must be one of {', '.join(IMPLEMENTERS)}.")
         if profile is not None and not (isinstance(profile, str) and PROFILE_RE.match(profile)):
             raise client.FactoryError("bad_request", "profile must be an Agent Islands profile id such as claude-work.")
         if not all(isinstance(v, str) and v.strip() for v in fields.values()):
             raise client.FactoryError("bad_request", "project_id, title and prompt are required.")
-        # The profile joins the request only when chosen, so requests without one keep their key.
-        execution = {"implementer": implementer, **({"profile": profile} if profile else {})}
+        # Implementer and profile join the request only when chosen; the factory applies the project's own.
+        execution = {**({"implementer": implementer} if implementer else {}), **({"profile": profile} if profile else {})}
         key, source_message_id = idempotency_key(caller, {**fields, **execution})
         body = {**fields, "base_commit": None, "execution": execution,
                 "source": {"channel": identity.channel_for(caller.surface), "source_message_id": source_message_id,

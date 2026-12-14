@@ -109,7 +109,7 @@ def _checked(who: ingress_config.Client, body: Any) -> dict[str, Any]:
         raise Refused(400, "invalid_request", "The request body must be a JSON object.")
     request_id, project_id, instruction = body.get("request_id"), body.get("project_id"), body.get("instruction")
     acceptance, title = body.get("acceptance") or [], body.get("title")
-    implementer = body.get("implementer") or "claude-code"
+    implementer = body.get("implementer") or None
     # The account a job runs under is the owner's choice: the project's default applies, unless the owner
     # let this client choose (ingress_admin.py profiles); the factory then checks it like an owner's choice.
     profile = body.get("profile")
@@ -128,7 +128,7 @@ def _checked(who: ingress_config.Client, body: Any) -> dict[str, Any]:
         raise Refused(400, "invalid_request", "title must be one line of up to 200 characters.")
     if any(UNPRINTABLE_RE.search(text) for text in (instruction, title or "", *acceptance)):
         raise Refused(400, "invalid_request", "Texts must not contain control characters.")
-    if implementer not in IMPLEMENTERS:
+    if implementer is not None and implementer not in IMPLEMENTERS:
         raise Refused(400, "invalid_request", f"implementer must be one of {', '.join(IMPLEMENTERS)}.")
     if not isinstance(project_id, str) or project_id not in who.projects:
         raise Refused(403, "project_not_allowed", "This client may not use that project.")
@@ -217,6 +217,7 @@ class Ingress:
     def _offer(project: Mapping[str, Any], running: Mapping[str, Any], known: Optional[list]) -> dict[str, Any]:
         harnesses, allowed = project.get("harnesses") or [], project.get("allowed_profiles")
         offer = {"id": project.get("id"), "name": project.get("name"), "harnesses": harnesses,
+                 "implementer": project.get("implementer") or "claude-code",
                  "implementers": [h for h in harnesses if running.get(h) == "available"]}
         if known is None:
             return offer
@@ -230,6 +231,8 @@ class Ingress:
         except ValueError:
             raise Refused(400, "invalid_json", "The request body is not valid JSON.") from None
         project = next((p for p in self._projects(who) if p.get("id") == fields["project_id"]), None)
+        # A request that names no implementer runs on the project's own.
+        fields["implementer"] = fields["implementer"] or (project or {}).get("implementer") or "claude-code"
         if project is None or fields["implementer"] not in (project.get("harnesses") or []):
             raise Refused(400, "invalid_request", "The project is not registered for that implementer.")
         chosen = fields.get("profile")
