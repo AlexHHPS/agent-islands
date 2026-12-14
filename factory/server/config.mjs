@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url';
 
 const support=join(homedir(),'Library/Application Support/Agent Islands');
 const here=dirname(fileURLToPath(import.meta.url));
-export const HARNESSES=['claude-code','codex','pi'];
+export const HARNESSES=['claude-code','codex','pi','vibe','hermes'];
 export const PROFILE=/^[a-z][a-z0-9-]{0,31}$/;
 export const isProfile=value=>typeof value==='string'&&PROFILE.test(value);
 

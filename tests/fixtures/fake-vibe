@@ -1,0 +1,33 @@
+#!/usr/bin/env node
+// Stands in for `vibe -p --output streaming`: records its argv, then writes the journal entries native/VibeAdapter.swift reads.
+// Sessions live as files in FAKE_VIBE_STATE; --session-id refuses a saved id and --resume an unknown one, as Vibe does.
+const {appendFileSync,existsSync,writeFileSync,readFileSync}=require('node:fs');
+const {spawn}=require('node:child_process');
+const {join}=require('node:path');
+const args=process.argv.slice(2),state=process.env.FAKE_VIBE_STATE;
+const value=flag=>{const i=args.indexOf(flag);return i<0?undefined:args[i+1]};
+const prompt=readFileSync(0,'utf8');
+appendFileSync(join(state,'calls.jsonl'),JSON.stringify({args,cwd:process.cwd(),prompt})+'\n');
+const resume=value('--resume'),sessionId=resume??value('--session-id'),file=join(state,sessionId+'.json');
+if(resume&&!existsSync(file)){process.stderr.write('No session found with ID '+resume+'\n');process.exit(1)}
+if(!resume&&existsSync(file)){process.stderr.write('A saved session already has ID '+sessionId+'\n');process.exit(1)}
+const history=existsSync(file)?JSON.parse(readFileSync(file,'utf8')):[];
+history.push(prompt);writeFileSync(file,JSON.stringify(history));
+const out=entry=>process.stdout.write(JSON.stringify({sessionId,generationStatus:'completed',...entry})+'\n');
+const assistant=text=>out({type:'message',role:'assistant',content:[{type:'text',text}],source:'harness'});
+const effect=(toolCallId,toolName,input,status,outputText)=>out({type:'effect',title:toolName,toolCallId,detail:{toolName,input},state:{status,outputText}});
+out({type:'message',role:'user',content:[{type:'text',text:prompt}],source:'turn_start'});
+out({type:'reasoning',text:'thinking'});
+if(prompt.includes('CRASH')){process.stderr.write('fake crash\n');process.exit(3)}
+if(prompt.includes('FAIL')){process.stderr.write('fake model failure\n');process.exit(1)}
+if(prompt.includes('SLOW')||prompt.includes('STUCK')){
+  const child=spawn('sleep',['120'],{stdio:'ignore'});
+  writeFileSync(join(state,'child.pid'),String(child.pid));
+  // Vibe answers SIGINT by cancelling its tool call and exiting 3; STUCK ignores it so the interrupt has to escalate.
+  process.on('SIGINT',()=>{if(prompt.includes('STUCK'))return;appendFileSync(join(state,'signals.jsonl'),JSON.stringify({signal:'SIGINT',sessionId})+'\n');child.kill();effect('v2','file_system.bash',{command:'sleep 120'},'cancelled','');process.stderr.write('Stopped: terminated\n');process.exit(3)});
+  assistant('working');setInterval(()=>{},1000);
+} else if(prompt.includes('RECALL')){assistant('first: '+history[0])}
+else{
+  effect('v1','file_system.read_file',{filePath:'README.md'},'completed','file contents');
+  assistant('done: '+prompt);
+}

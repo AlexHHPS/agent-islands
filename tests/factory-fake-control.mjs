@@ -14,7 +14,7 @@ export async function waitFor(fn,label,timeout=20000){
 
 /** JSON-lines stand-in for the Islands control socket (C1). The default agent adds sum(a,b) with a test. */
 export class FakeControl{
- constructor(path,{harnesses={'claude-code':'available',codex:'available',pi:'missing'},profiles=[],hold=false,interrupt='confirm',agent=writeSum}={}){
+ constructor(path,{harnesses={'claude-code':'available',codex:'available',pi:'missing',vibe:'available',hermes:'available'},profiles=[],hold=false,interrupt='confirm',agent=writeSum}={}){
   Object.assign(this,{path,harnesses,profiles,hold,interrupt,agent});
   this.sessions=new Map();this.requests=[];this.clients=new Set();this.startDelay=0;this.closeFails=false;
  }
@@ -101,7 +101,7 @@ export function makeRepo(dir){
 
 export function writeRegistry(home,repo,overrides={}){
  mkdirSync(home,{recursive:true,mode:0o700});
- writeFileSync(join(home,'projects.json'),JSON.stringify({projects:[{id:'factory-demo',name:'Factory demo',repo,recipes:{test:'node --test'},harnesses:['claude-code','codex','pi'],allowedTools:['Read','Edit','Write','Bash(node --test*)'],...overrides}]}));
+ writeFileSync(join(home,'projects.json'),JSON.stringify({projects:[{id:'factory-demo',name:'Factory demo',repo,recipes:{test:'node --test'},harnesses:['claude-code','codex','pi','vibe','hermes'],allowedTools:['Read','Edit','Write','Bash(node --test*)'],...overrides}]}));
 }
 
 /** Starts the real factory-control process against a temp state dir and the fake socket. */

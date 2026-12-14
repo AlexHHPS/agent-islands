@@ -21,7 +21,7 @@ struct HarnessCapabilities {
 /// never inferred from silence. `interrupt()` returns at once; its `result` with status `interrupted` is
 /// emitted only after the harness process has exited.
 protocol HarnessAdapter: AnyObject {
-    /// The provider's own conversation id (Claude session id, Codex thread id, Pi session); nil until known.
+    /// The provider's own conversation id (Claude, Vibe or Hermes session id, Codex thread id, Pi session); nil until known.
     var providerSessionId: String? { get }
     var capabilities: HarnessCapabilities { get }
     var onEvent: ((_ type: String, _ data: [String: Any]) -> Void)? { get set }
@@ -57,7 +57,7 @@ struct ManagedProfile {
     func environment(_ base: [String: String]) -> [String: String] { profileEnvironment(base, id: id, harness: harness, configRoot: configRoot, defaultProfile: defaultProfile) }
 }
 
-/// The profile harness behind each managed harness; pi has no profiles.
+/// The profile harness behind each managed harness; pi, vibe and hermes have no profiles.
 let managedProfileHarness = ["claude-code": "claude", "codex": "codex"]
 
 /// The environment a harness starts with under a profile, for interactive and managed sessions alike.
@@ -84,17 +84,19 @@ struct HarnessRegistration {
     let make: (HarnessContext) -> HarnessAdapter
 }
 
-let managedHarnessNames = ["claude-code", "codex", "pi"]
+let managedHarnessNames = ["claude-code", "codex", "pi", "vibe", "hermes"]
 
 /// The managed harnesses this build can run. `binary` resolves an executable name to a path or nil;
 /// `environment` is the environment harness processes start with.
-/// Integration point: the codex and pi registrations are added here; a harness absent from this
+/// Integration point: the codex, pi, vibe and hermes registrations are added here; a harness absent from this
 /// dictionary is reported as "missing" and rejected with harness_unavailable.
 func managedHarnessRegistry(binary: @escaping (String) -> String?, environment: @escaping () -> [String: String]) -> [String: HarnessRegistration] {
     [
         "claude-code": HarnessRegistration(isAvailable: { binary("claude") != nil }, make: { context in ClaudeCodeAdapter(context: context, executable: context.profile?.executable ?? binary("claude") ?? "claude", environment: context.profile?.environment(environment()) ?? environment()) }),
         "codex": HarnessRegistration(isAvailable: { binary("codex") != nil }, make: { context in CodexAdapter(context: context, executable: context.profile?.executable ?? binary("codex") ?? "codex", environment: context.profile?.environment(environment()) ?? environment()) }),
         "pi": HarnessRegistration(isAvailable: { binary("pi") != nil }, make: { context in PiAdapter(context: context, executable: binary("pi") ?? "pi", environment: environment()) }),
+        "vibe": HarnessRegistration(isAvailable: { binary("vibe") != nil }, make: { context in VibeAdapter(context: context, executable: binary("vibe") ?? "vibe", environment: environment()) }),
+        "hermes": HarnessRegistration(isAvailable: { binary("hermes") != nil }, make: { context in HermesAdapter(context: context, executable: binary("hermes") ?? "hermes", environment: environment()) }),
     ]
 }
 

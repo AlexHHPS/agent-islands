@@ -269,7 +269,7 @@ final class ManagedSessionController {
         let projectRoot = URL(fileURLWithPath: root).resolvingSymlinksInPath().path
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: projectRoot, isDirectory: &isDirectory), isDirectory.boolValue else { throw invalid("projectRoot must be an existing directory.") }
-        guard let harness = body["harness"] as? String, managedHarnessNames.contains(harness) else { throw invalid("harness must be claude-code, codex or pi.") }
+        guard let harness = body["harness"] as? String, managedHarnessNames.contains(harness) else { throw invalid("harness must be claude-code, codex, pi, vibe or hermes.") }
         guard let tools = body["allowedTools"] as? [String], tools.count <= 64,
               tools.allSatisfy({ !$0.isEmpty && $0.count <= 200 && !$0.hasPrefix("-") && $0.unicodeScalars.allSatisfy { $0.value >= 32 } }) else { throw invalid("allowedTools must be a list of tool names.") }
         let prompt = try validPrompt(body["prompt"])

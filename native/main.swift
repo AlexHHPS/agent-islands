@@ -1405,7 +1405,7 @@ extension AppDelegate {
         do {
             let store = try ManagedSessionStore(path: support.appendingPathComponent("managed-sessions.sqlite").path)
             let controller = ManagedSessionController(store: store, registry: managedHarnessRegistry(binary: { name in
-                // Harnesses outside the launch scan (pi) are looked up on demand, so one installed later is found without a relaunch.
+                // Harnesses outside the launch scan (pi, vibe) are looked up on demand, so one installed later is found without a relaunch.
                 found[name] ?? resolved.split(separator: ":").map { String($0) + "/" + name }.first { FileManager.default.isExecutableFile(atPath: $0) }
             }, environment: { environment }), profiles: { [managedProfiles] in managedProfiles.get() })
             controller.onChange = { [weak self] in DispatchQueue.main.async { self?.publish() } }

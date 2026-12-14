@@ -12,13 +12,15 @@ for(const terminal of ['ready_for_review','failed','cancelled'])assert(STATES.ev
 assert.throws(()=>assertTransition('queued','validating'),{code:'invalid_transition'});
 
 const projects=[{id:'factory-demo',harnesses:['claude-code','codex']}];
-const context={projects,harnesses:{'claude-code':'available',codex:'missing',pi:'missing'},hasPrincipal:id=>id==='owner'};
+const context={projects,harnesses:{'claude-code':'available',codex:'missing',pi:'missing',vibe:'available',hermes:'missing'},hasPrincipal:id=>id==='owner'};
 const body=(overrides={})=>({project_id:'factory-demo',title:'Add sum',prompt:'Add sum(a,b)',base_commit:null,execution:{implementer:'claude-code'},source:{channel:'local',source_message_id:'m1',principal:'owner'},idempotency_key:'k1',...overrides});
 assert.equal(validateJobBody(body(),context).value.execution.implementer,'claude-code');
 const rejects=[
  [body({project_id:'other'}),/not registered/],
  [body({execution:{implementer:'pi'}}),/does not allow/],
  [body({execution:{implementer:'codex'}}),/not available/],
+ [body({execution:{implementer:'vibe'}}),/does not allow the vibe harness/],
+ [body({execution:{implementer:'gpt'}}),/claude-code, codex, pi, vibe, hermes/],
  [body({execution:{implementer:'gpt'}}),/must be one of/],
  [body({base_commit:'--upload-pack=x'}),/commit hash/],
  [body({source:{channel:'local',source_message_id:'m1',principal:'stranger'}}),/principal/],
@@ -26,6 +28,10 @@ const rejects=[
  [body({title:' '}),/title/],
  [[],/JSON object/],
 ];
+const wide={...context,projects:[{id:'factory-demo',harnesses:['vibe','hermes'],profile:'claude-work'}],profiles:[{id:'claude-work',harness:'claude-code'}]};
+assert.deepEqual(validateJobBody(body({execution:{implementer:'vibe'}}),wide).value.execution,{implementer:'vibe',profile:null},'a default profile of another harness does not apply to vibe');
+assert.match(validateJobBody(body({execution:{implementer:'hermes'}}),wide).error.message,/hermes harness is not available/);
+assert.match(validateJobBody(body({execution:{implementer:'vibe',profile:'claude-work'}}),wide).error.message,/not available for vibe/);
 for(const [input,message] of rejects)assert.match(validateJobBody(input,context).error.message,message);
 assert.equal(validateJobBody(body({repo:'/etc',execution:{implementer:'claude-code',reviewer:'codex'}}),context).value.repo,undefined,'paths and extra fields never come from the body');
 

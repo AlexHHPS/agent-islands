@@ -90,7 +90,7 @@ class FakeFactory:
             return 200, {"api": "ok", "profiles": self.profiles}, {}
         if parts == ["v1", "projects"]:
             return 200, {"projects": [{"id": "factory-demo", "name": "factory-demo",
-                                       "harnesses": ["claude-code", "codex", "pi"], "profile": "claude-work"}]}, {}
+                                       "harnesses": ["claude-code", "codex", "pi", "vibe", "hermes"], "profile": "claude-work"}]}, {}
         if parts == ["v1", "jobs"] and method == "POST":
             return self._create(body or {})
         if parts == ["v1", "jobs"]:

@@ -3,7 +3,7 @@
 Lets Hermes create and follow Agent Islands factory jobs:
 
 - **Tools for the model** (toolset `agent_islands_factory`): `project_list`, `job_create` (`project_id`,
-  `title`, `prompt`, `implementer` = `claude-code` | `codex` | `pi`, default `claude-code`, optional
+  `title`, `prompt`, `implementer` = `claude-code` | `codex` | `pi` | `vibe` | `hermes`, default `claude-code`, optional
   `profile` = the Agent Islands profile (account) that runs the job, e.g. `claude-work`), `job_get`,
   `job_cancel`, `artifact_list`. `project_list` shows each project's default `profile` and the `profiles`
   Agent Islands reports for its harnesses.
@@ -27,7 +27,23 @@ a project may set `"profile": "claude-work"` (its default) and `"profiles": ["cl
 (the only ones it accepts; without the list, any profile the app reports for the harness). The factory refuses
 a job whose profile the project does not accept, or that Agent Islands does not report as enabled for the
 job's harness. A project default that belongs to another harness does not apply: such a job runs without a
-profile unless it names its own. `pi` has no profiles.
+profile unless it names its own. `pi`, `vibe` and `hermes` have no profiles: naming one for them is refused.
+
+## The `hermes` implementer
+
+A job on `hermes` runs in the same Hermes that hosts this plugin, where a local session is the owner. Agent
+Islands keeps such a job away from the factory in two ways, both checked by its tests:
+
+- The session is started with `-t file` (plus `terminal` only when the project allows a bare `Bash`), and Hermes
+  freezes those toolsets for the session's lifetime. The `agent_islands_factory` toolset, messaging, cron,
+  delegation and MCP servers are never among them, and `tool_search` reaches only the session's own toolsets.
+- Hermes runs a prompt that starts with `/` as a gateway command, without the model and whatever the
+  toolsets, so `/cancel JOB-1` or `/accept R-1` sent as a job prompt would act for the owner. Agent Islands puts
+  a fixed first line before every prompt it sends, so no job prompt is ever a command.
+
+A project that allows a bare `Bash` gives the job a shell, as it does on every other harness; a shell can
+run any program the owner can, `hermes` included. Keep `Bash` scoped (for example `Bash(node --test*)`, which
+gives `hermes`, `vibe` and `pi` no shell at all) unless the project is trusted with one.
 
 ## Identity
 
