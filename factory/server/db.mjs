@@ -1,7 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {chmodSync} from 'node:fs';
 
-const MIGRATIONS=[`
+export const MIGRATIONS=[`
 CREATE TABLE projects(id TEXT PRIMARY KEY,name TEXT NOT NULL,config TEXT NOT NULL,updated_at TEXT NOT NULL);
 CREATE TABLE jobs(id INTEGER PRIMARY KEY AUTOINCREMENT,project_id TEXT NOT NULL REFERENCES projects(id),title TEXT NOT NULL,prompt TEXT NOT NULL,base_commit TEXT,implementer TEXT NOT NULL,state TEXT NOT NULL,reason TEXT,result_sha TEXT,attempt INTEGER NOT NULL DEFAULT 0,channel TEXT NOT NULL,source_message_id TEXT NOT NULL,principal TEXT NOT NULL REFERENCES principals(id),idempotency_key TEXT NOT NULL,cancel_requested INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,UNIQUE(channel,source_message_id,idempotency_key));
 CREATE TABLE attempts(id INTEGER PRIMARY KEY AUTOINCREMENT,job_id INTEGER NOT NULL REFERENCES jobs(id),number INTEGER NOT NULL,workspace TEXT NOT NULL,base_sha TEXT,result_sha TEXT,created_at TEXT NOT NULL,ended_at TEXT,UNIQUE(job_id,number));
@@ -13,7 +13,7 @@ CREATE TABLE resource_leases(name TEXT PRIMARY KEY,job_id INTEGER NOT NULL REFER
 CREATE TABLE principals(id TEXT PRIMARY KEY,created_at TEXT NOT NULL);
 CREATE TABLE identity_links(channel TEXT NOT NULL,external_id TEXT NOT NULL,principal_id TEXT NOT NULL REFERENCES principals(id),created_at TEXT NOT NULL,PRIMARY KEY(channel,external_id));
 CREATE TABLE notification_outbox(id INTEGER PRIMARY KEY AUTOINCREMENT,job_id INTEGER NOT NULL REFERENCES jobs(id),state TEXT NOT NULL,channel TEXT NOT NULL,source_message_id TEXT NOT NULL,artifact_count INTEGER NOT NULL,created_at TEXT NOT NULL,acked_at TEXT);
-`];
+`,'ALTER TABLE jobs ADD COLUMN profile TEXT;'];
 
 export function openDatabase(file){
  const db=new DatabaseSync(file);

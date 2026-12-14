@@ -14,8 +14,8 @@ export async function waitFor(fn,label,timeout=20000){
 
 /** JSON-lines stand-in for the Islands control socket (C1). The default agent adds sum(a,b) with a test. */
 export class FakeControl{
- constructor(path,{harnesses={'claude-code':'available',codex:'available',pi:'missing'},hold=false,interrupt='confirm',agent=writeSum}={}){
-  Object.assign(this,{path,harnesses,hold,interrupt,agent});
+ constructor(path,{harnesses={'claude-code':'available',codex:'available',pi:'missing'},profiles=[],hold=false,interrupt='confirm',agent=writeSum}={}){
+  Object.assign(this,{path,harnesses,profiles,hold,interrupt,agent});
   this.sessions=new Map();this.requests=[];this.clients=new Set();this.startDelay=0;this.closeFails=false;
  }
  async listen(){
@@ -49,10 +49,11 @@ export class FakeControl{
   const ok=result=>this.send(socket,{id:request.id,ok:true,result}),fail=(code,message)=>this.send(socket,{id:request.id,ok:false,error:{code,message}});
   const session=this.sessions.get(request.sessionId);
   switch(request.op){
-   case 'health':return ok({protocol:1,version:'9.9.9-fake',sessions:this.sessions.size,harnesses:this.harnesses});
+   case 'health':return ok({protocol:1,version:'9.9.9-fake',sessions:this.sessions.size,harnesses:this.harnesses,profiles:this.profiles});
    case 'session.start':{
     if(this.harnesses[request.harness]!=='available')return fail('harness_unavailable','missing');
-    const s={sessionId:randomUUID(),providerSessionId:randomUUID(),jobId:request.jobId,projectRoot:request.projectRoot,harness:request.harness,allowedTools:request.allowedTools,state:'running',seq:0,events:[],subscribers:new Set()};
+    if(request.profile&&!this.profiles.some(p=>p.id===request.profile&&p.harness===request.harness))return fail('profile_unavailable','no such profile');
+    const s={profile:request.profile??null,sessionId:randomUUID(),providerSessionId:randomUUID(),jobId:request.jobId,projectRoot:request.projectRoot,harness:request.harness,allowedTools:request.allowedTools,state:'running',seq:0,events:[],subscribers:new Set()};
     this.sessions.set(s.sessionId,s);setTimeout(()=>ok({sessionId:s.sessionId,providerSessionId:s.providerSessionId,state:s.state}),this.startDelay);
     this.emit(s,'message',{role:'assistant',text:'Working on it.'});
     if(!this.hold)setTimeout(()=>this.complete(s.sessionId),50);
@@ -75,7 +76,7 @@ export class FakeControl{
     if(!session)return fail('not_found','unknown session');
     if(this.closeFails)return fail('internal','close failed');
     session.closed=true;return ok({sessionId:session.sessionId,state:'closed'});
-   case 'session.list':return ok({sessions:[...this.sessions.values()].map(({sessionId,providerSessionId,jobId,projectRoot,state,seq,closed})=>({sessionId,providerSessionId,jobId,projectRoot,state:closed?'closed':state,seq}))});
+   case 'session.list':return ok({sessions:[...this.sessions.values()].map(({sessionId,providerSessionId,jobId,projectRoot,state,seq,closed,profile})=>({sessionId,providerSessionId,jobId,projectRoot,state:closed?'closed':state,seq,profile}))});
    default:return fail('unknown_op',request.op);
   }
  }

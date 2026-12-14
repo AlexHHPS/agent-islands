@@ -13,7 +13,8 @@ def _job_tool(name: str, description: str) -> dict:
 
 PROJECT_LIST = {
     "name": "project_list",
-    "description": "List the projects the Agent Islands factory can run coding jobs in, with their harnesses.",
+    "description": ("List the projects the Agent Islands factory can run coding jobs in, with their harnesses, "
+                    "each project's default profile and the Agent Islands profiles available to it."),
     "parameters": {"type": "object", "properties": {}},
 }
 
@@ -31,6 +32,9 @@ JOB_CREATE = {
             "prompt": {"type": "string", "description": "What the implementer should do, in plain language"},
             "implementer": {"type": "string", "enum": list(IMPLEMENTERS), "default": "claude-code",
                             "description": "Agent harness that implements the job"},
+            "profile": {"type": "string",
+                        "description": ("Which Agent Islands profile (account) runs the job, e.g. claude-work; "
+                                        "it must belong to the implementer's harness. Omit for the project's default.")},
         },
         "required": ["project_id", "title", "prompt"],
     },

@@ -50,6 +50,36 @@ def test_cli_key_is_local_and_distinct_per_request(ctx, factory, hermes):
     assert factory.requests[0]["body"]["source"]["principal"] == "owner"
 
 
+def test_job_create_schema_offers_an_optional_profile(ctx):
+    parameters = ctx.tools["job_create"]["schema"]["parameters"]
+    assert parameters["properties"]["profile"]["type"] == "string" and "profile" not in parameters["required"]
+    assert "Omit for the project's default" in parameters["properties"]["profile"]["description"]
+
+
+def test_a_chosen_profile_is_sent_and_an_omitted_one_is_not(ctx, factory, hermes):
+    hermes.cli_turn(session_id="sess-9")
+    result = call(ctx, "job_create", {**CREATE, "profile": "claude-work"})
+    assert result["job"]["profile"] == "claude-work"
+    assert factory.requests[-1]["body"]["execution"] == {"implementer": "claude-code", "profile": "claude-work"}
+    call(ctx, "job_create", {**CREATE, "title": "Add mul"})
+    assert factory.requests[-1]["body"]["execution"] == {"implementer": "claude-code"}
+    assert factory.job_rows() == 2
+
+
+def test_a_malformed_profile_is_rejected_without_request(ctx, factory, hermes):
+    hermes.cli_turn()
+    for profile in ("Claude Work", "../x", 7):
+        assert call(ctx, "job_create", {**CREATE, "profile": profile})["error"]["code"] == "bad_request"
+    assert factory.requests == []
+
+
+def test_project_list_shows_the_default_profile_and_those_available(ctx, factory, hermes):
+    hermes.cli_turn()
+    project = call(ctx, "project_list")["projects"][0]
+    assert project["profile"] == "claude-work"
+    assert [p["id"] for p in project["profiles"]] == ["claude-work", "codex-work"]
+
+
 def test_unknown_implementer_is_rejected_without_request(ctx, factory, hermes):
     hermes.cli_turn()
     assert call(ctx, "job_create", {**CREATE, "implementer": "bash"})["error"]["code"] == "bad_request"

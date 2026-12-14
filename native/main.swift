@@ -248,7 +248,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     var selectedAgent: String?
     var path = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
     var binaries: [String: String] = [:]
-    var profiles: [HarnessProfile] = []
+    var profiles: [HarnessProfile] = [] { didSet { managedProfiles.set(profiles.map { ManagedProfile(id: $0.id, name: $0.name, harness: $0.harness, executable: $0.executable, configRoot: $0.configRoot, defaultProfile: $0.defaultProfile, enabled: $0.enabled) }) } }
+    /// The profiles as the control queue reads them: it must never wait for the main thread, which waits for it.
+    let managedProfiles = ManagedProfileBox()
     var projectWorkspaces: [ProjectWorkspace] = []
     var activeWorkspaceId: String?
     var workspace: WorkspaceStore?
@@ -1405,7 +1407,7 @@ extension AppDelegate {
             let controller = ManagedSessionController(store: store, registry: managedHarnessRegistry(binary: { name in
                 // Harnesses outside the launch scan (pi) are looked up on demand, so one installed later is found without a relaunch.
                 found[name] ?? resolved.split(separator: ":").map { String($0) + "/" + name }.first { FileManager.default.isExecutableFile(atPath: $0) }
-            }, environment: { environment }))
+            }, environment: { environment }), profiles: { [managedProfiles] in managedProfiles.get() })
             controller.onChange = { [weak self] in DispatchQueue.main.async { self?.publish() } }
             let server = ControlServer(directory: support.appendingPathComponent("control", isDirectory: true).path, controller: controller)
             try server.start()

@@ -73,6 +73,9 @@ class FakeFactory:
         self.fail_ack_once = False
         self.redirect_paths: set[str] = set()
         self.delays: dict[str, float] = {}
+        self.profiles: list[dict] = [{"id": "claude-work", "name": "Work", "harness": "claude-code"},
+                                     {"id": "codex-work", "name": "Codex work", "harness": "codex"},
+                                     {"id": "other-one", "name": "Other", "harness": "other"}]
 
     def handle(self, method: str, path: str, headers: dict, body: dict | None) -> tuple[int, dict, dict]:
         self.requests.append({"method": method, "path": path, "headers": headers, "body": body})
@@ -83,9 +86,11 @@ class FakeFactory:
             return 401, {"error": {"code": "unauthorized", "message": "Missing or wrong token."}}, {}
         url = urlparse(path)
         parts = [p for p in url.path.split("/") if p]
+        if parts == ["v1", "health"]:
+            return 200, {"api": "ok", "profiles": self.profiles}, {}
         if parts == ["v1", "projects"]:
             return 200, {"projects": [{"id": "factory-demo", "name": "factory-demo",
-                                       "harnesses": ["claude-code", "codex", "pi"]}]}, {}
+                                       "harnesses": ["claude-code", "codex", "pi"], "profile": "claude-work"}]}, {}
         if parts == ["v1", "jobs"] and method == "POST":
             return self._create(body or {})
         if parts == ["v1", "jobs"]:
@@ -116,6 +121,7 @@ class FakeFactory:
         job_id = f"JOB-{len(self.jobs) + 1}"
         self.jobs[job_id] = {"id": job_id, "state": "queued", "project_id": body["project_id"],
                              "title": body["title"], "implementer": body["execution"]["implementer"],
+                             "profile": body["execution"].get("profile"),
                              "result_sha": None, "reason": None, "attempt": 0}
         self.keys[key] = job_id
         return 201, {"job": self.jobs[job_id]}, {}

@@ -7,6 +7,8 @@ import {fileURLToPath} from 'node:url';
 const support=join(homedir(),'Library/Application Support/Agent Islands');
 const here=dirname(fileURLToPath(import.meta.url));
 export const HARNESSES=['claude-code','codex','pi'];
+export const PROFILE=/^[a-z][a-z0-9-]{0,31}$/;
+export const isProfile=value=>typeof value==='string'&&PROFILE.test(value);
 
 export function loadConfig(env=process.env){
  const home=env.FACTORY_HOME||join(support,'factory');
@@ -31,7 +33,8 @@ const isText=value=>typeof value==='string'&&value.trim().length>0;
 function validProject(p){
  return isText(p?.id)&&isText(p.name)&&isText(p.repo)&&isAbsolute(p.repo)&&isText(p.recipes?.test)
   &&Array.isArray(p.harnesses)&&p.harnesses.every(h=>HARNESSES.includes(h))&&Array.isArray(p.allowedTools)&&p.allowedTools.every(isText)
-  &&(p.default_branch===undefined||isText(p.default_branch));
+  &&(p.default_branch===undefined||isText(p.default_branch))
+  &&(p.profile===undefined||isProfile(p.profile))&&(p.profiles===undefined||Array.isArray(p.profiles)&&p.profiles.every(isProfile));
 }
 
 export function readProjects(file){

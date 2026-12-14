@@ -83,13 +83,7 @@ struct HarnessProfile: Codable {
     var maxDelegates: Int = 4
     var policy: String = L("Implementa el resultado acordado y compruébalo. Separa mejoras opcionales del trabajo necesario. Reutiliza decisiones autorizadas dentro de su alcance. Los pushes directos a main y staging necesitan consentimiento explícito. Nunca conviertas pruebas omitidas en una validación.")
     func environment(_ base: [String: String]) -> [String: String] {
-        var env = base
-        // Authentication overrides from the parent terminal must not cross profiles.
-        for key in Array(env.keys) where key.hasPrefix("ANTHROPIC_") || key.hasPrefix("CLAUDE_CODE_") || key.hasPrefix("OPENAI_") || ["CLAUDECODE", "CLAUDE_CONFIG_DIR", "CODEX_HOME"].contains(key) { env.removeValue(forKey: key) }
-        if harness == "claude", !defaultProfile { env["CLAUDE_CONFIG_DIR"] = configRoot }
-        if harness == "codex" { env["CODEX_HOME"] = configRoot }
-        env["AGENT_ISLANDS_PROFILE"] = id
-        return env
+        profileEnvironment(base, id: id, harness: harness, configRoot: configRoot, defaultProfile: defaultProfile)
     }
 }
 

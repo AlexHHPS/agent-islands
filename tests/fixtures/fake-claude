@@ -6,7 +6,7 @@ const {join}=require('node:path');
 const args=process.argv.slice(2),state=process.env.FAKE_CLAUDE_STATE;
 const value=flag=>{const i=args.indexOf(flag);return i<0?undefined:args[i+1]};
 const prompt=readFileSync(0,'utf8');
-appendFileSync(join(state,'calls.jsonl'),JSON.stringify({args,cwd:process.cwd(),prompt})+'\n');
+appendFileSync(join(state,'calls.jsonl'),JSON.stringify({args,cwd:process.cwd(),prompt,configDir:process.env.CLAUDE_CONFIG_DIR??null,profile:process.env.AGENT_ISLANDS_PROFILE??null})+'\n');
 const out=event=>process.stdout.write(JSON.stringify(event)+'\n');
 const known=join(state,'sessions.json'),sessions=existsSync(known)?JSON.parse(readFileSync(known,'utf8')):[];
 const resume=value('--resume'),id=resume??value('--session-id');
