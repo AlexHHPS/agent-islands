@@ -24,7 +24,7 @@ export function createApi({store,runner,control,config,projects,principals=()=>[
  const jobOr404=key=>{const id=parseJobKey(key),row=id&&store.jobRow(id);if(!row)throw new HttpError(404,'not_found','The job does not exist.');return row};
  const routes=[
   ['GET',/^\/v1\/health$/,()=>[200,{api:'ok',db:store.get('SELECT 1 AS ok').ok===1?'ok':'error',daemon_connected:control.connected,version:control.connected&&control.health?.version||config.version,harnesses:control.harnesses,profiles:control.profiles}]],
-  ['GET',/^\/v1\/projects$/,()=>[200,{projects:projects().map(({id,name,harnesses,profile=null})=>({id,name,harnesses,profile}))}]],
+  ['GET',/^\/v1\/projects$/,()=>[200,{projects:projects().map(({id,name,harnesses,profile=null,profiles=null})=>({id,name,harnesses,profile,allowed_profiles:profiles}))}]],
   ['POST',/^\/v1\/jobs$/,async req=>{
    const registered=projects(),named=principals();store.syncProjects(registered,named);
    const checked=validateJobBody(await readJson(req),{projects:registered,harnesses:control.harnesses,profiles:control.profiles,hasPrincipal:id=>(id==='owner'||named.includes(id))&&store.hasPrincipal(id)});

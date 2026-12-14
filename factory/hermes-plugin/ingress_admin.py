@@ -2,6 +2,7 @@
 """Owner's tool for the external entry: add or remove a client, set the outgoing mail account.
 
     ingress_admin.py add instinct --email inbox@example.com --project factory-demo
+    ingress_admin.py profiles instinct      (lets the client choose the profile of its jobs; "--off" takes it back)
     ingress_admin.py remove instinct
     ingress_admin.py smtp --host smtp.example.com --port 587 --user me@example.com --from me@example.com
     ingress_admin.py risk            (asks for the TypeSafe key; "risk --off" turns it off)
@@ -10,7 +11,8 @@
 "add" prints the client's credential once; only its SHA-256 is stored. The mail password is read from
 and the TypeSafe key are read from the terminal, never from the command line. With "risk" set, Jev
 classifies each request: low and medium run at once, major runs and tells the owner, critical (or no
-confident answer) waits for the owner. Without it, every request waits.
+confident answer) waits for the owner. Without it, every request waits. A client may name a profile only
+after "profiles <client>" (or "add --choose-profile"); the project's allow-list still applies.
 """
 from __future__ import annotations
 
@@ -55,6 +57,10 @@ def main(argv: list[str]) -> int:
     add.add_argument("client")
     add.add_argument("--email", default="")
     add.add_argument("--project", action="append", required=True)
+    add.add_argument("--choose-profile", action="store_true")
+    profiles = commands.add_parser("profiles")
+    profiles.add_argument("client")
+    profiles.add_argument("--off", action="store_true")
     commands.add_parser("remove").add_argument("client")
     smtp = commands.add_parser("smtp")
     smtp.add_argument("--host", required=True)
@@ -72,7 +78,8 @@ def main(argv: list[str]) -> int:
     clients = dict(settings.get("clients") or {})
     if args.command == "list":
         for client_id, entry in clients.items():
-            print(f"{client_id}\tprojects={','.join(entry['projects'])}\temail={entry.get('email') or '-'}")
+            print(f"{client_id}\tprojects={','.join(entry['projects'])}\temail={entry.get('email') or '-'}"
+                  f"\tprofile={'its choice' if entry.get('choose_profile') is True else 'project default'}")
         print(f"mail: {'set' if settings.get('smtp') else 'not set'}")
         print(f"risk: {'Jev' if settings.get('risk') else 'off (every request waits for the owner)'}")
         return 0
@@ -103,9 +110,19 @@ def main(argv: list[str]) -> int:
         _set_principal(args.client, False)
         print(f"{args.client} removed; its credential no longer works.")
         return 0
+    if args.command == "profiles":
+        if args.client not in clients:
+            print(f"{args.client} is not a registered client.", file=sys.stderr)
+            return 2
+        entry = {k: v for k, v in clients[args.client].items() if k != "choose_profile"}
+        _write(file, {**settings, "clients": {**clients, args.client: entry if args.off else {**entry, "choose_profile": True}}})
+        print(f"{args.client} uses each project's default profile." if args.off
+              else f"{args.client} may choose the profile of its jobs, within each project's allowed profiles.")
+        return 0
     credential = secrets.token_urlsafe(32)
     clients[args.client] = {"token_sha256": hashlib.sha256(credential.encode("utf-8")).hexdigest(),
-                            "projects": args.project, "email": args.email}
+                            "projects": args.project, "email": args.email,
+                            **({"choose_profile": True} if args.choose_profile else {})}
     _write(file, {**settings, "clients": clients})
     _set_principal(args.client, True)
     print(f"Credential for {args.client} (shown once):\n{credential}")

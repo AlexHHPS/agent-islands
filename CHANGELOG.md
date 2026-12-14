@@ -11,6 +11,7 @@ Changes are grouped by user-visible behavior. Versions before public distributio
 - A factory job can run under a chosen Agent Islands profile (`execution.profile`, or the project's default in `projects.json`), so its harness uses that profile's account; `session.start` on the control socket accepts `profile` and `health` lists the enabled ones.
 - A factory job can also name `vibe` (Mistral Vibe) or `hermes` (Hermes Agent) as its implementer; `health` reports both as available or missing like the other harnesses. Each gets only the whole tools the project allows (a bare `Read`, `Edit`, `Write` or `Bash`), and neither has profiles. A `hermes` job runs with the file toolset (and the terminal one for a bare `Bash`) only, so it cannot reach the factory's own tools or send messages, and its prompt is never run as a Hermes command; it reports its final reply but no tool events, because only Hermes' plain client stops a turn when interrupted.
 - A Hermes plugin (`factory/hermes-plugin`) lets the owner create, follow and cancel jobs from the Hermes chat or Telegram, and sends a short notification when a job changes state.
+- The owner can let one external client choose the profile of its jobs (`ingress_admin.py profiles <client>`, off by default). The client's project list then shows the profiles each project allows, and every client sees which implementers can run now; `GET /v1/projects` on the factory reports each project's `allowed_profiles`.
 
 ## 0.17.1 — Native macOS shell and terminal shutdown
 

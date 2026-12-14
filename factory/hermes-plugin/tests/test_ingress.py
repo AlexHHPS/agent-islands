@@ -59,11 +59,75 @@ def test_a_client_cannot_choose_a_profile(plugin, factory, entry):
     assert door.handle("POST", "/v1/requests", entry.auth(), entry.body(profile=None))[0] == 400
     assert said == [] and factory.job_rows() == 0
     _, listed = door.handle("GET", "/v1/projects", entry.auth(), b"")
-    assert listed["projects"] and all("profile" not in p for p in listed["projects"])
+    assert listed["projects"] == [{"id": "factory-demo", "name": "factory-demo",
+                                   "harnesses": ["claude-code", "codex", "pi", "vibe", "hermes"],
+                                   "implementers": ["claude-code", "codex", "vibe"]}]  # no profile names
+    assert door.handle("POST", "/v1/requests", entry.auth(), entry.body(choose_profile=True, profile="claude-work"))[0] == 400
+    assert plugin.ingress_config.load().client("instinct").choose_profile is False  # only ingress.json sets it
     door.handle("POST", "/v1/requests", entry.auth(), entry.body())
     door.decide_text("R-1", True)
     sent = [r["body"] for r in factory.requests if r["method"] == "POST" and r["path"] == "/v1/jobs"]
     assert sent[0]["execution"] == {"implementer": "claude-code"}  # the factory applies the project's default
+
+
+def test_a_client_the_owner_allowed_chooses_a_profile(plugin, factory, entry):
+    door, _, said = make(plugin)
+    entry.settings["clients"]["instinct"]["choose_profile"] = True
+    entry.save()
+    factory.allowed_profiles = ["claude-work", "codex-work"]
+    _, listed = door.handle("GET", "/v1/projects", entry.auth(), b"")
+    assert listed["projects"][0]["implementers"] == ["claude-code", "codex", "vibe"]
+    assert listed["projects"][0]["profile"] == "claude-work"
+    assert listed["projects"][0]["profiles"] == [{"id": "claude-work", "name": "Work", "harness": "claude-code"},
+                                                 {"id": "codex-work", "name": "Codex work", "harness": "codex"}]
+    assert "profiles" not in door.handle("GET", "/v1/projects", entry.auth("muse"), b"")[1]["projects"][0]
+    assert door.handle("POST", "/v1/requests", entry.auth("muse"), entry.body(profile="claude-work"))[0] == 400
+    for refused in ({"profile": "Not An Id"}, {"profile": 7}, {"profile": "codex-work"}, {"profile": "claude-gone"},
+                    {"profile": "claude-work", "implementer": "vibe"}):
+        status, reply = door.handle("POST", "/v1/requests", entry.auth(), entry.body(**refused))
+        assert status == 400 and reply["error"]["code"] == "invalid_request" and "profile" in reply["error"]["message"]
+    factory.allowed_profiles = ["codex-work"]  # the project's allow-list still decides
+    assert door.handle("POST", "/v1/requests", entry.auth(), entry.body(profile="claude-work"))[0] == 400
+    assert said == [] and factory.job_rows() == 0
+    factory.allowed_profiles = None
+    assert door.handle("POST", "/v1/requests", entry.auth(), entry.body(profile="claude-work"))[0] == 202
+    assert said[0].splitlines()[0] == "R-1 · instinct · claude-code job in factory-demo · profile claude-work"
+    assert door.handle("POST", "/v1/requests", entry.auth(), entry.body(request_id="req-105", profile=None))[0] == 202
+    assert door.decide_text("R-1", True) == "R-1 accepted: JOB-1 is queued."
+    door.decide_text("R-2", True)
+    sent = [r["body"]["execution"] for r in factory.requests if r["method"] == "POST" and r["path"] == "/v1/jobs"]
+    assert sent == [{"implementer": "claude-code", "profile": "claude-work"}, {"implementer": "claude-code"}]
+    door.handle("POST", "/v1/requests", entry.auth(), entry.body(request_id="req-106", profile="claude-work"))
+    del entry.settings["clients"]["instinct"]["choose_profile"]  # taken back while the request waits
+    entry.save()
+    assert door.decide_text("R-3", True) == "R-3 cannot start: its client may no longer choose a profile."
+    assert factory.job_rows() == 2
+
+
+def test_a_profile_the_factory_refuses_at_start_leaves_the_request_waiting(plugin, factory, entry, tmp_path, monkeypatch):
+    door, _, _ = make(plugin)
+    entry.settings["clients"]["instinct"]["choose_profile"] = True
+    entry.with_jev(tmp_path, monkeypatch, plugin)
+    refusal = (400, {"error": {"code": "invalid_request", "message": "The project does not allow the claude-work profile."}}, {})
+    monkeypatch.setattr(factory, "_create", lambda body: refusal)
+    status, reply = door.handle("POST", "/v1/requests", entry.auth(), entry.body(profile="claude-work"))
+    assert status == 202 and reply["request"]["status"] == "pending_approval" and factory.job_rows() == 0
+
+
+def test_the_owner_sets_who_may_choose_a_profile(plugin, entry, monkeypatch, capsys):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("ingress_admin_under_test", plugin.__path__[0] + "/ingress_admin.py")
+    admin = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(admin)
+    monkeypatch.setattr(admin, "HOME", entry.file.parent)
+    chooses = lambda name: plugin.ingress_config.load().client(name).choose_profile
+    assert admin.main(["add", "fresh", "--project", "factory-demo"]) == 0 and chooses("fresh") is False
+    assert admin.main(["profiles", "fresh"]) == 0 and chooses("fresh") is True and chooses("instinct") is False
+    assert admin.main(["list"]) == 0 and "fresh\tprojects=factory-demo\temail=-\tprofile=its choice" in capsys.readouterr().out
+    assert admin.main(["profiles", "fresh", "--off"]) == 0 and chooses("fresh") is False
+    assert admin.main(["profiles", "nobody"]) == 2
+    assert admin.main(["add", "other", "--project", "factory-demo", "--choose-profile"]) == 0 and chooses("other") is True
+    assert entry.file.stat().st_mode & 0o777 == 0o600
 
 
 def test_accepting_creates_one_job_for_the_client_principal(plugin, factory, entry):

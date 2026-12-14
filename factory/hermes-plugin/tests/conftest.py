@@ -76,6 +76,9 @@ class FakeFactory:
         self.profiles: list[dict] = [{"id": "claude-work", "name": "Work", "harness": "claude-code"},
                                      {"id": "codex-work", "name": "Codex work", "harness": "codex"},
                                      {"id": "other-one", "name": "Other", "harness": "other"}]
+        self.harnesses: dict[str, str] = {"claude-code": "available", "codex": "available", "pi": "missing",
+                                          "vibe": "available", "hermes": "missing"}
+        self.allowed_profiles: list[str] | None = None
 
     def handle(self, method: str, path: str, headers: dict, body: dict | None) -> tuple[int, dict, dict]:
         self.requests.append({"method": method, "path": path, "headers": headers, "body": body})
@@ -87,10 +90,11 @@ class FakeFactory:
         url = urlparse(path)
         parts = [p for p in url.path.split("/") if p]
         if parts == ["v1", "health"]:
-            return 200, {"api": "ok", "profiles": self.profiles}, {}
+            return 200, {"api": "ok", "harnesses": self.harnesses, "profiles": self.profiles}, {}
         if parts == ["v1", "projects"]:
             return 200, {"projects": [{"id": "factory-demo", "name": "factory-demo",
-                                       "harnesses": ["claude-code", "codex", "pi", "vibe", "hermes"], "profile": "claude-work"}]}, {}
+                                       "harnesses": ["claude-code", "codex", "pi", "vibe", "hermes"], "profile": "claude-work",
+                                       "allowed_profiles": self.allowed_profiles}]}, {}
         if parts == ["v1", "jobs"] and method == "POST":
             return self._create(body or {})
         if parts == ["v1", "jobs"]:

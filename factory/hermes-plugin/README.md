@@ -79,7 +79,7 @@ A cloud assistant never gets the factory token. It talks to a small listener the
 | Read it | `GET /v1/requests/<request_id>` |
 | Cancel it | `POST /v1/requests/<request_id>/cancel` |
 | Its files | `GET /v1/requests/<request_id>/artifacts` and `?path=<path>` |
-| Projects it may use | `GET /v1/projects` |
+| Projects it may use | `GET /v1/projects`: each with `harnesses` (registered) and `implementers` (those the app can run now) |
 
 - Each client has its own credential (`Authorization: Bearer …`), stored as a SHA-256 in
   `~/Library/Application Support/Agent Islands/factory/ingress.json` (owner-only; a looser mode is refused).
@@ -96,8 +96,14 @@ A cloud assistant never gets the factory token. It talks to a small listener the
   local Hermes session (CLI, TUI, Desktop) or a messaging platform whose sender is in that platform's
   `<PLATFORM>_ALLOWED_USERS` and linked as `<platform>:<id>: owner`. A client cannot decide its own request.
 - A job names the client as its principal and `ingress` as its channel. A client sees only its own requests.
-- A client cannot choose a profile: a request with a `profile` field is refused, and its job runs under the
-  project's default.
+- A client cannot choose a profile: a request with a `profile` field is refused (400), and its job runs under
+  the project's default. The owner can lift this for one client with `ingress_admin.py profiles <client>`
+  (`--off` takes it back; `add --choose-profile` sets it from the start). The setting lives in `ingress.json`,
+  which no request can write. For such a client `GET /v1/projects` also lists each project's default
+  `profile` and the `profiles` it may name (enabled in the app, for one of the project's harnesses and inside
+  the project's allow-list), and a `profile` in the request is passed to the factory, which checks it exactly
+  like one the owner chose; a profile the project does not allow or that belongs to another implementer is
+  refused with 400. The owner's message names the chosen profile. Other clients never see profile names.
 - When that job is ready for review, failed or blocked, or the request is declined, the client gets a mail
   built from a template: state, test counts, changed file names, image artifacts and a `status.json`. No code,
   no logs, no model call. A failed send is retried; mail grants nothing.
@@ -107,6 +113,7 @@ Set it up with `ingress_admin.py` (in the installed plugin directory):
 ```sh
 python3 ingress_admin.py add instinct --email <the client's inbox> --project factory-demo   # prints the credential once
 python3 ingress_admin.py smtp --host <smtp host> --port 587 --user <account> --from <address>  # asks for the password
+python3 ingress_admin.py profiles instinct          # instinct may choose its jobs' profile; "profiles instinct --off" undoes it
 python3 ingress_admin.py risk     # asks for the TypeSafe key; "risk --off" makes every request wait again
 python3 ingress_admin.py list
 python3 ingress_admin.py remove instinct

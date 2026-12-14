@@ -32,6 +32,8 @@ class Client:
     token_sha256: str
     projects: tuple[str, ...]
     email: str
+    # Set by the owner with ingress_admin.py only: whether this client may name the profile of its jobs.
+    choose_profile: bool = False
 
 
 @dataclass(frozen=True)
@@ -85,7 +87,7 @@ def _client(client_id: str, raw: Mapping[str, Any]) -> Optional[Client]:
         return None
     if not isinstance(projects, list) or not all(_text(p) for p in projects):
         return None
-    return Client(client_id, digest, tuple(projects), _text(raw.get("email")))
+    return Client(client_id, digest, tuple(projects), _text(raw.get("email")), raw.get("choose_profile") is True)
 
 
 def _smtp(raw: Any) -> Optional[Smtp]:

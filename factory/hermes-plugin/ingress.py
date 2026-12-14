@@ -14,7 +14,7 @@ from typing import Any, Callable, Mapping, Optional
 from urllib.parse import parse_qs, quote, urlsplit
 
 from . import client, ingress_config, risk
-from .factory_ops import IMPLEMENTERS
+from .factory_ops import IMPLEMENTERS, PROFILE_RE
 
 logger = logging.getLogger(__name__)
 
@@ -110,9 +110,13 @@ def _checked(who: ingress_config.Client, body: Any) -> dict[str, Any]:
     request_id, project_id, instruction = body.get("request_id"), body.get("project_id"), body.get("instruction")
     acceptance, title = body.get("acceptance") or [], body.get("title")
     implementer = body.get("implementer") or "claude-code"
-    # The account a job runs under is the owner's choice: the project's default applies.
-    if "profile" in body:
+    # The account a job runs under is the owner's choice: the project's default applies, unless the owner
+    # let this client choose (ingress_admin.py profiles); the factory then checks it like an owner's choice.
+    profile = body.get("profile")
+    if "profile" in body and not who.choose_profile:
         raise Refused(400, "invalid_request", "profile cannot be set by a client; the project's default applies.")
+    if profile is not None and not (isinstance(profile, str) and PROFILE_RE.match(profile)):
+        raise Refused(400, "invalid_request", "profile must be an Agent Islands profile id such as claude-work.")
     if not isinstance(request_id, str) or not REQUEST_ID_RE.match(request_id):
         raise Refused(400, "invalid_request", "request_id must be 1-80 letters, digits, '.', '_' or '-'.")
     if not isinstance(instruction, str) or not instruction.strip():
@@ -135,7 +139,7 @@ def _checked(who: ingress_config.Client, body: Any) -> dict[str, Any]:
         raise Refused(400, "invalid_request", f"instruction and acceptance together must fit in {MAX_PROMPT} characters.")
     return {"client": who.id, "request_id": request_id, "project_id": project_id,
             "title": (title or instruction.strip().splitlines()[0][:80]).strip(), "prompt": prompt,
-            "implementer": implementer}
+            "implementer": implementer, **({"profile": profile} if profile else {})}
 
 
 # Jev's level decides: these run at once, "major" also tells the owner, anything else waits for the owner.
@@ -148,6 +152,8 @@ def announcement(entry: Mapping[str, Any]) -> str:
     for this message's own header or for a command. A request that already runs asks for nothing."""
     quoted = "\n".join(QUOTE + line for line in [entry["title"], "", *entry["prompt"].splitlines()])
     head = f"R-{entry['n']} · {entry['client']} · {entry['implementer']} job in {entry['project_id']}"
+    if entry.get("profile"):
+        head += f" · profile {entry['profile']}"
     if entry.get("job_id"):
         return f"{head}\nRisk: {entry['risk']}. Started as {entry['job_id']}; /cancel {entry['job_id']} stops it.\n\n{quoted}"
     return (f"{head}\nRisk: {entry.get('risk') or 'not assessed'}. Waiting for you.\n\n{quoted}\n\n"
@@ -200,8 +206,23 @@ class Ingress:
         raise Refused(405, "method_not_allowed", "Method not allowed.")
 
     def _projects(self, who: ingress_config.Client) -> list[dict[str, Any]]:
-        return [{k: v for k, v in p.items() if k != "profile"}
+        """The client's projects with the implementers that can run now and, only for a client that may
+        choose, the profiles each project allows; nobody else learns which accounts exist."""
+        health = client.request("GET", "/v1/health")
+        running, known = health.get("harnesses") or {}, health.get("profiles") or []
+        return [self._offer(p, running, known if who.choose_profile else None)
                 for p in client.request("GET", "/v1/projects").get("projects", []) if p.get("id") in who.projects]
+
+    @staticmethod
+    def _offer(project: Mapping[str, Any], running: Mapping[str, Any], known: Optional[list]) -> dict[str, Any]:
+        harnesses, allowed = project.get("harnesses") or [], project.get("allowed_profiles")
+        offer = {"id": project.get("id"), "name": project.get("name"), "harnesses": harnesses,
+                 "implementers": [h for h in harnesses if running.get(h) == "available"]}
+        if known is None:
+            return offer
+        profiles = [{"id": p.get("id"), "name": p.get("name"), "harness": p.get("harness")} for p in known
+                    if p.get("harness") in harnesses and (allowed is None or p.get("id") in allowed)]
+        return {**offer, "profile": project.get("profile"), "profiles": profiles}
 
     def _create(self, who: ingress_config.Client, body: bytes, settings: ingress_config.Settings) -> tuple[int, Any]:
         try:
@@ -211,6 +232,11 @@ class Ingress:
         project = next((p for p in self._projects(who) if p.get("id") == fields["project_id"]), None)
         if project is None or fields["implementer"] not in (project.get("harnesses") or []):
             raise Refused(400, "invalid_request", "The project is not registered for that implementer.")
+        chosen = fields.get("profile")
+        if chosen and not any(p["id"] == chosen and p["harness"] == fields["implementer"]
+                              for p in project.get("profiles") or []):
+            raise Refused(400, "invalid_request",
+                          f"The {chosen} profile is not available for {fields['implementer']} in that project.")
         with _lock:
             existing = self._requests.find(who.id, fields["request_id"])
             if existing:
@@ -299,14 +325,21 @@ class Ingress:
             settings = self._settings()
             if settings is None or settings.client(entry["client"]) is None:
                 return f"{label} cannot start: its client is no longer registered."
+            if entry.get("profile") and not settings.client(entry["client"]).choose_profile:
+                return f"{label} cannot start: its client may no longer choose a profile."
             job = self._start(entry)
             self._requests.update(entry, status=APPROVED, job_id=job["id"])
             return f"{label} accepted: {job['id']} is {str(job.get('state')).replace('_', ' ')}."
 
+    @staticmethod
+    def _execution(entry: Mapping[str, Any]) -> dict[str, Any]:
+        # The profile joins the job only when the client chose one; otherwise the factory applies the default.
+        return {"implementer": entry["implementer"], **({"profile": entry["profile"]} if entry.get("profile") else {})}
+
     def _start(self, entry: Mapping[str, Any]) -> dict[str, Any]:
         source = source_message_id(entry["client"], entry["request_id"])
         body = {"project_id": entry["project_id"], "title": entry["title"], "prompt": entry["prompt"],
-                "base_commit": None, "execution": {"implementer": entry["implementer"]},
+                "base_commit": None, "execution": self._execution(entry),
                 "source": {"channel": CHANNEL, "source_message_id": source, "principal": entry["client"]},
                 "idempotency_key": f"{CHANNEL}:{source}"}
         return client.request("POST", "/v1/jobs", body)["job"]
