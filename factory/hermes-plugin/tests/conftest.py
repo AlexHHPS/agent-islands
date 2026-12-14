@@ -79,6 +79,7 @@ class FakeFactory:
         self.harnesses: dict[str, str] = {"claude-code": "available", "codex": "available", "pi": "missing",
                                           "vibe": "available", "hermes": "missing"}
         self.allowed_profiles: list[str] | None = None
+        self.implementer = "claude-code"
 
     def handle(self, method: str, path: str, headers: dict, body: dict | None) -> tuple[int, dict, dict]:
         self.requests.append({"method": method, "path": path, "headers": headers, "body": body})
@@ -94,7 +95,7 @@ class FakeFactory:
         if parts == ["v1", "projects"]:
             return 200, {"projects": [{"id": "factory-demo", "name": "factory-demo",
                                        "harnesses": ["claude-code", "codex", "pi", "vibe", "hermes"], "profile": "claude-work",
-                                       "allowed_profiles": self.allowed_profiles}]}, {}
+                                       "implementer": self.implementer, "allowed_profiles": self.allowed_profiles}]}, {}
         if parts == ["v1", "jobs"] and method == "POST":
             return self._create(body or {})
         if parts == ["v1", "jobs"]:
@@ -124,7 +125,7 @@ class FakeFactory:
             return 200, {"job": self.jobs[self.keys[key]]}, {}
         job_id = f"JOB-{len(self.jobs) + 1}"
         self.jobs[job_id] = {"id": job_id, "state": "queued", "project_id": body["project_id"],
-                             "title": body["title"], "implementer": body["execution"]["implementer"],
+                             "title": body["title"], "implementer": body["execution"].get("implementer", self.implementer),
                              "profile": body["execution"].get("profile"),
                              "result_sha": None, "reason": None, "attempt": 0}
         self.keys[key] = job_id

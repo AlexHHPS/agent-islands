@@ -22,7 +22,7 @@ def test_telegram_job_create_uses_sender_identity_and_message_key(ctx, factory, 
     assert result["job"]["id"] == "JOB-1"
     assert body["idempotency_key"] == "telegram:5005:42"  # F3: message ids are unique per chat only
     assert body["source"] == {"channel": "telegram", "source_message_id": "5005:42", "principal": "owner"}
-    assert body["execution"] == {"implementer": "claude-code"}
+    assert body["execution"] == {}
     assert body["base_commit"] is None
     assert ctx.state.get("origins") == {"JOB-1": "5005"}
 
@@ -72,9 +72,9 @@ def test_a_chosen_profile_is_sent_and_an_omitted_one_is_not(ctx, factory, hermes
     hermes.cli_turn(session_id="sess-9")
     result = call(ctx, "job_create", {**CREATE, "profile": "claude-work"})
     assert result["job"]["profile"] == "claude-work"
-    assert factory.requests[-1]["body"]["execution"] == {"implementer": "claude-code", "profile": "claude-work"}
+    assert factory.requests[-1]["body"]["execution"] == {"profile": "claude-work"}
     call(ctx, "job_create", {**CREATE, "title": "Add mul"})
-    assert factory.requests[-1]["body"]["execution"] == {"implementer": "claude-code"}
+    assert factory.requests[-1]["body"]["execution"] == {}
     assert factory.job_rows() == 2
 
 

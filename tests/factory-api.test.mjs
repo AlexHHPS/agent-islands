@@ -36,7 +36,7 @@ try{
  health=await waitFor(async()=>{const h=(await api('GET','/v1/health')).body;return h.daemon_connected&&h.version==='9.9.9-fake'&&h},'reconnect to the control socket and its health');
  assert.equal(health.version,'9.9.9-fake');assert.equal(health.harnesses.codex,'available');assert.equal(health.harnesses.pi,'missing');assert.equal(health.harnesses.vibe,'available');assert.equal(health.harnesses.hermes,'available');
  assert.deepEqual(health.profiles,profiles);
- assert.deepEqual((await api('GET','/v1/projects')).body,{projects:[{id:'factory-demo',name:'Factory demo',harnesses:['claude-code','codex','pi','vibe','hermes'],profile:'claude-work',allowed_profiles:null}]});
+ assert.deepEqual((await api('GET','/v1/projects')).body,{projects:[{id:'factory-demo',name:'Factory demo',harnesses:['claude-code','codex','pi','vibe','hermes'],implementer:'claude-code',profile:'claude-work',allowed_profiles:null}]});
  const withProfile=profile=>api('POST','/v1/jobs',jobBody({execution:{implementer:'claude-code',profile}}));
  for(const [profile,message] of [['claude-nope',/claude-nope profile is not available for claude-code/],['codex-work',/codex-work profile is not available for claude-code/],['Not A Profile',/execution\.profile must be/],[7,/execution\.profile must be/]]){
   const refused=await withProfile(profile);
@@ -96,7 +96,10 @@ try{
  const outside=await api('POST','/v1/jobs',jobBody({project_id:'second',execution:{implementer:'claude-code',profile:'claude-work'}}));
  assert.equal(outside.status,400);assert.match(outside.body.error.message,/does not allow the claude-work profile/);
  assert.equal((await api('POST','/v1/jobs',jobBody({project_id:'second',execution:{implementer:'claude-code',profile:'claude-personal'}}))).status,201,'a profile in the project list is accepted');
- assert.deepEqual((await api('GET','/v1/projects')).body.projects,[{id:'second',name:'Second',harnesses:['claude-code','codex','pi','vibe','hermes'],profile:null,allowed_profiles:['claude-personal']}]);
+ assert.deepEqual((await api('GET','/v1/projects')).body.projects,[{id:'second',name:'Second',harnesses:['claude-code','codex','pi','vibe','hermes'],implementer:'claude-code',profile:null,allowed_profiles:['claude-personal']}]);
+ writeRegistry(home,repo,{id:'second',name:'Second',implementer:'codex'});
+ const own=await api('POST','/v1/jobs',jobBody({project_id:'second',execution:{}}));
+ assert.equal(own.status,201);assert.equal(own.body.job.implementer,'codex','a job that names no implementer runs on the project\'s own');
  writeRegistry(home,repo,{id:'second',name:'Second',profiles:'claude-personal'});
  assert.equal((await api('GET','/v1/projects')).status,500,'a malformed profile list makes the registry invalid');
  writeRegistry(home,repo,{id:'second',name:'Second'});

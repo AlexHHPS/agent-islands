@@ -30,8 +30,8 @@ JOB_CREATE = {
             "project_id": {"type": "string", "description": "Project id from project_list"},
             "title": {"type": "string", "description": "Short title of the change"},
             "prompt": {"type": "string", "description": "What the implementer should do, in plain language"},
-            "implementer": {"type": "string", "enum": list(IMPLEMENTERS), "default": "claude-code",
-                            "description": "Agent harness that implements the job"},
+            "implementer": {"type": "string", "enum": list(IMPLEMENTERS),
+                            "description": "Agent harness that implements the job. Omit for the project's default."},
             "profile": {"type": "string",
                         "description": ("Which Agent Islands profile (account) runs the job, e.g. claude-work; "
                                         "it must belong to the implementer's harness. Omit for the project's default.")},
