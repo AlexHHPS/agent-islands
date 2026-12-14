@@ -7,7 +7,7 @@ export const parseJobKey=key=>{const m=/^JOB-([1-9][0-9]{0,15})$/.exec(key||'');
 export const attemptDir=number=>`attempt-${String(number).padStart(3,'0')}`;
 const LEASE='active_job';
 
-const toJob=row=>row&&({id:jobKey(row.id),state:row.state,project_id:row.project_id,title:row.title,implementer:row.implementer,created_at:row.created_at,updated_at:row.updated_at,result_sha:row.result_sha,reason:row.reason,attempt:row.attempt});
+const toJob=row=>row&&({id:jobKey(row.id),state:row.state,project_id:row.project_id,title:row.title,implementer:row.implementer,profile:row.profile??null,created_at:row.created_at,updated_at:row.updated_at,result_sha:row.result_sha,reason:row.reason,attempt:row.attempt});
 
 export class FactoryStore{
  constructor(db){this.db=db}
@@ -29,7 +29,7 @@ export class FactoryStore{
    const {channel,source_message_id,principal}=input.source;
    const existing=this.get('SELECT * FROM jobs WHERE channel=? AND source_message_id=? AND idempotency_key=?',channel,source_message_id,input.idempotency_key);
    if(existing)return {job:toJob(existing),created:false};
-   const at=now(),{lastInsertRowid}=this.run('INSERT INTO jobs(project_id,title,prompt,base_commit,implementer,state,channel,source_message_id,principal,idempotency_key,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',input.project_id,input.title,input.prompt,input.base_commit??null,input.execution.implementer,'queued',channel,source_message_id,principal,input.idempotency_key,at,at);
+   const at=now(),{lastInsertRowid}=this.run('INSERT INTO jobs(project_id,title,prompt,base_commit,implementer,profile,state,channel,source_message_id,principal,idempotency_key,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',input.project_id,input.title,input.prompt,input.base_commit??null,input.execution.implementer,input.execution.profile??null,'queued',channel,source_message_id,principal,input.idempotency_key,at,at);
    const id=Number(lastInsertRowid);
    this.addEventRaw(id,'created',{state:'queued',project_id:input.project_id,implementer:input.execution.implementer});
    return {job:this.job(id),created:true};

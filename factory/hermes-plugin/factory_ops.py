@@ -15,6 +15,7 @@ from . import client, identity
 
 IMPLEMENTERS = ("claude-code", "codex", "pi")
 JOB_ID_RE = re.compile(r"^JOB-\d+$")
+PROFILE_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 NOT_LINKED = "This account is not linked to the factory."
 JOBS_SHOWN = 10
 
@@ -88,20 +89,34 @@ class FactoryOps:
             return _error_json(exc.code, exc.message)
 
     def project_list(self, caller: Caller) -> str:
-        return self.tool(caller, lambda _p: {"projects": client.request("GET", "/v1/projects").get("projects", [])})
+        return self.tool(caller, lambda _p: {"projects": self._projects()})
+
+    @staticmethod
+    def _projects() -> list[dict[str, Any]]:
+        """Each project with its default profile and the profiles the app reports for its harnesses."""
+        projects = client.request("GET", "/v1/projects").get("projects", [])
+        available = client.request("GET", "/v1/health").get("profiles") or []
+        return [{**p, "profile": p.get("profile"),
+                 "profiles": [a for a in available if a.get("harness") in (p.get("harnesses") or [])]}
+                for p in projects]
 
     def job_create(self, caller: Caller, args: Mapping[str, Any]) -> str:
         return self.tool(caller, lambda principal: self._create(caller, principal, args))
 
     def _create(self, caller: Caller, principal: str, args: Mapping[str, Any]) -> dict[str, Any]:
         implementer = args.get("implementer") or "claude-code"
+        profile = args.get("profile") or None
         fields = {name: args.get(name) for name in ("project_id", "title", "prompt")}
         if implementer not in IMPLEMENTERS:
             raise client.FactoryError("bad_request", f"implementer must be one of {', '.join(IMPLEMENTERS)}.")
+        if profile is not None and not (isinstance(profile, str) and PROFILE_RE.match(profile)):
+            raise client.FactoryError("bad_request", "profile must be an Agent Islands profile id such as claude-work.")
         if not all(isinstance(v, str) and v.strip() for v in fields.values()):
             raise client.FactoryError("bad_request", "project_id, title and prompt are required.")
-        key, source_message_id = idempotency_key(caller, {**fields, "implementer": implementer})
-        body = {**fields, "base_commit": None, "execution": {"implementer": implementer},
+        # The profile joins the request only when chosen, so requests without one keep their key.
+        execution = {"implementer": implementer, **({"profile": profile} if profile else {})}
+        key, source_message_id = idempotency_key(caller, {**fields, **execution})
+        body = {**fields, "base_commit": None, "execution": execution,
                 "source": {"channel": identity.channel_for(caller.surface), "source_message_id": source_message_id,
                            "principal": principal},
                 "idempotency_key": key}

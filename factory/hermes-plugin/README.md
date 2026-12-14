@@ -3,8 +3,10 @@
 Lets Hermes create and follow Agent Islands factory jobs:
 
 - **Tools for the model** (toolset `agent_islands_factory`): `project_list`, `job_create` (`project_id`,
-  `title`, `prompt`, `implementer` = `claude-code` | `codex` | `pi`, default `claude-code`), `job_get`,
-  `job_cancel`, `artifact_list`.
+  `title`, `prompt`, `implementer` = `claude-code` | `codex` | `pi`, default `claude-code`, optional
+  `profile` = the Agent Islands profile (account) that runs the job, e.g. `claude-work`), `job_get`,
+  `job_cancel`, `artifact_list`. `project_list` shows each project's default `profile` and the `profiles`
+  Agent Islands reports for its harnesses.
 - **Deterministic commands** (no model): `/jobs`, `/cancel <JOB>`, `/artifacts <JOB>` on every surface, and
   `/status <JOB>` on Telegram. Replies hold state, job id, harness and artifact counts only.
 - **Notifications**: factory notifications are sent to the Telegram chat the job came from, or to the
@@ -15,6 +17,17 @@ It talks only to the local factory (`http://127.0.0.1:8787`, or `AI_FACTORY_URL`
 the token read from `~/Library/Application Support/Agent Islands/factory/token` (or `AI_FACTORY_TOKEN_FILE`)
 on every request. The token is sent as a header only and never appears in tool results, replies or logs.
 The plugin uses the Python standard library only and runs no shell.
+
+## Profiles
+
+A job runs under one Agent Islands profile, so under that profile's account and configuration. The factory
+sends `execution.profile` in the job body when the tool call names one; otherwise the project's default
+applies, and with no default the harness runs as it does without profiles. In the factory's `projects.json`
+a project may set `"profile": "claude-work"` (its default) and `"profiles": ["claude-work", "claude-personal"]`
+(the only ones it accepts; without the list, any profile the app reports for the harness). The factory refuses
+a job whose profile the project does not accept, or that Agent Islands does not report as enabled for the
+job's harness. A project default that belongs to another harness does not apply: such a job runs without a
+profile unless it names its own. `pi` has no profiles.
 
 ## Identity
 
@@ -67,6 +80,8 @@ A cloud assistant never gets the factory token. It talks to a small listener the
   local Hermes session (CLI, TUI, Desktop) or a messaging platform whose sender is in that platform's
   `<PLATFORM>_ALLOWED_USERS` and linked as `<platform>:<id>: owner`. A client cannot decide its own request.
 - A job names the client as its principal and `ingress` as its channel. A client sees only its own requests.
+- A client cannot choose a profile: a request with a `profile` field is refused, and its job runs under the
+  project's default.
 - When that job is ready for review, failed or blocked, or the request is declined, the client gets a mail
   built from a template: state, test counts, changed file names, image artifacts and a `status.json`. No code,
   no logs, no model call. A failed send is retried; mail grants nothing.

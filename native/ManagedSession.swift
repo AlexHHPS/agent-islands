@@ -41,6 +41,42 @@ struct HarnessContext {
     let allowedTools: [String]
     /// Set when the session continues an existing provider conversation.
     let providerSessionId: String?
+    /// The profile whose executable and environment the harness runs with; nil runs the default ones.
+    var profile: ManagedProfile? = nil
+}
+
+/// A harness profile as managed sessions use it. `harness` is the profile's own name for it: "claude" or "codex".
+struct ManagedProfile {
+    let id: String
+    let name: String
+    let harness: String
+    let executable: String
+    let configRoot: String
+    var defaultProfile = false
+    var enabled = true
+    func environment(_ base: [String: String]) -> [String: String] { profileEnvironment(base, id: id, harness: harness, configRoot: configRoot, defaultProfile: defaultProfile) }
+}
+
+/// The profile harness behind each managed harness; pi has no profiles.
+let managedProfileHarness = ["claude-code": "claude", "codex": "codex"]
+
+/// The environment a harness starts with under a profile, for interactive and managed sessions alike.
+func profileEnvironment(_ base: [String: String], id: String, harness: String, configRoot: String, defaultProfile: Bool) -> [String: String] {
+    var env = base
+    // Authentication overrides from the parent terminal must not cross profiles.
+    for key in Array(env.keys) where key.hasPrefix("ANTHROPIC_") || key.hasPrefix("CLAUDE_CODE_") || key.hasPrefix("OPENAI_") || ["CLAUDECODE", "CLAUDE_CONFIG_DIR", "CODEX_HOME"].contains(key) { env.removeValue(forKey: key) }
+    if harness == "claude", !defaultProfile { env["CLAUDE_CONFIG_DIR"] = configRoot }
+    if harness == "codex" { env["CODEX_HOME"] = configRoot }
+    env["AGENT_ISLANDS_PROFILE"] = id
+    return env
+}
+
+/// The enabled and disabled profiles, written on the main thread and read on the control queue.
+final class ManagedProfileBox {
+    private let lock = NSLock()
+    private var profiles: [ManagedProfile] = []
+    func set(_ value: [ManagedProfile]) { lock.lock(); profiles = value; lock.unlock() }
+    func get() -> [ManagedProfile] { lock.lock(); defer { lock.unlock() }; return profiles }
 }
 
 struct HarnessRegistration {
@@ -56,8 +92,8 @@ let managedHarnessNames = ["claude-code", "codex", "pi"]
 /// dictionary is reported as "missing" and rejected with harness_unavailable.
 func managedHarnessRegistry(binary: @escaping (String) -> String?, environment: @escaping () -> [String: String]) -> [String: HarnessRegistration] {
     [
-        "claude-code": HarnessRegistration(isAvailable: { binary("claude") != nil }, make: { context in ClaudeCodeAdapter(context: context, executable: binary("claude") ?? "claude", environment: environment()) }),
-        "codex": HarnessRegistration(isAvailable: { binary("codex") != nil }, make: { context in CodexAdapter(context: context, executable: binary("codex") ?? "codex", environment: environment()) }),
+        "claude-code": HarnessRegistration(isAvailable: { binary("claude") != nil }, make: { context in ClaudeCodeAdapter(context: context, executable: context.profile?.executable ?? binary("claude") ?? "claude", environment: context.profile?.environment(environment()) ?? environment()) }),
+        "codex": HarnessRegistration(isAvailable: { binary("codex") != nil }, make: { context in CodexAdapter(context: context, executable: context.profile?.executable ?? binary("codex") ?? "codex", environment: context.profile?.environment(environment()) ?? environment()) }),
         "pi": HarnessRegistration(isAvailable: { binary("pi") != nil }, make: { context in PiAdapter(context: context, executable: binary("pi") ?? "pi", environment: environment()) }),
     ]
 }

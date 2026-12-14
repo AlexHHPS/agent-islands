@@ -14,6 +14,8 @@ export class ControlClient extends EventEmitter{
  }
  start(){this.connect();return this}
  stop(){this.stopped=true;clearTimeout(this.retry);this.socket?.destroy()}
+ /** Enabled profiles as the app reports them: {id,name,harness}, harness in managed naming. */
+ get profiles(){return this.connected&&Array.isArray(this.health?.profiles)?this.health.profiles:[]}
  get harnesses(){return this.connected&&this.health?.harnesses?{...missingHarnesses(),...this.health.harnesses}:missingHarnesses()}
 
  connect(){

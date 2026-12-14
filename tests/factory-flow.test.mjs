@@ -25,6 +25,8 @@ try{
  await new Promise(r=>setTimeout(r,1500));
  assert.equal((await state(b.id)).state,'queued','one active job at a time');
  assert.equal(fake.count('session.start'),1);
+ assert(!('profile' in fake.requests.find(r=>r.op==='session.start')),'a job without a profile starts its session as before');
+ assert.equal(a.profile,null);
  fake.complete(sessionOf(a.id).sessionId);
  const done=await until(a.id,'ready_for_review');
  const worktree=join(home,'workspaces',a.id,'attempt-001');

@@ -1,11 +1,11 @@
-import {HARNESSES} from './config.mjs';
+import {HARNESSES,isProfile} from './config.mjs';
 
 const MAX_TEXT=20000;
 const isText=(value,max=200)=>typeof value==='string'&&value.trim().length>0&&value.length<=max;
 const bad=message=>({error:{code:'invalid_request',message}});
 
-/** Validates a POST /v1/jobs body against the registry and the app's harness health; paths always come from the registry. */
-export function validateJobBody(body,{projects,harnesses,hasPrincipal}){
+/** Validates a POST /v1/jobs body against the registry and the app's harness and profile health; paths always come from the registry. */
+export function validateJobBody(body,{projects,harnesses,profiles=[],hasPrincipal}){
  if(!body||typeof body!=='object'||Array.isArray(body))return bad('The request body must be a JSON object.');
  const {project_id,title,prompt,base_commit=null,execution,source,idempotency_key}=body;
  if(!isText(project_id))return bad('project_id is required.');
@@ -18,8 +18,17 @@ export function validateJobBody(body,{projects,harnesses,hasPrincipal}){
  if(!HARNESSES.includes(implementer))return bad(`execution.implementer must be one of ${HARNESSES.join(', ')}.`);
  if(!project.harnesses.includes(implementer))return bad(`The project does not allow the ${implementer} harness.`);
  if(harnesses[implementer]!=='available')return bad(`The ${implementer} harness is not available in Agent Islands right now.`);
+ const requested=execution.profile??null;
+ if(requested!==null&&!isProfile(requested))return bad('execution.profile must be a profile id such as claude-work.');
+ // A project default names one harness's profile; a job on another harness runs without it.
+ const fallback=project.profile??null,elsewhere=fallback!==null&&profiles.some(p=>p.id===fallback&&p.harness!==implementer);
+ const profile=requested??(elsewhere?null:fallback);
+ if(profile!==null){
+  if(project.profiles&&!project.profiles.includes(profile))return bad(`The project does not allow the ${profile} profile.`);
+  if(!profiles.some(p=>p.id===profile&&p.harness===implementer))return bad(`The ${profile} profile is not available for ${implementer} in Agent Islands right now.`);
+ }
  if(!isText(source?.channel,40)||!isText(source.source_message_id)||!isText(source.principal))return bad('source.channel, source.source_message_id and source.principal are required.');
  if(!hasPrincipal(source.principal))return bad('The principal is not registered.');
  if(!isText(idempotency_key))return bad('idempotency_key is required.');
- return {value:{project_id,title,prompt,base_commit,execution:{implementer},source:{channel:source.channel,source_message_id:source.source_message_id,principal:source.principal},idempotency_key}};
+ return {value:{project_id,title,prompt,base_commit,execution:{implementer,profile},source:{channel:source.channel,source_message_id:source.source_message_id,principal:source.principal},idempotency_key}};
 }

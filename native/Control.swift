@@ -14,8 +14,10 @@ struct ManagedSessionRecord {
     /// The running harness's process group and its start time, so a relaunch can stop exactly that process.
     var processGroup: Int32? = nil
     var processStart: Double? = nil
+    /// The profile the harness runs under; nil for the default environment. Fixed when the session starts.
+    var profile: String? = nil
     var dictionary: [String: Any] {
-        ["sessionId": id, "jobId": jobId, "projectRoot": projectRoot, "harness": harness, "providerSessionId": providerSessionId ?? NSNull(), "state": state, "seq": seq, "createdAt": createdAt]
+        ["sessionId": id, "jobId": jobId, "projectRoot": projectRoot, "harness": harness, "providerSessionId": providerSessionId ?? NSNull(), "state": state, "seq": seq, "createdAt": createdAt, "profile": profile ?? NSNull()]
     }
 }
 
@@ -29,11 +31,16 @@ final class ManagedSessionStore {
     private var db: OpaquePointer?
     init(path: String) throws {
         guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK,
-              sqlite3_exec(db, "PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, job_id TEXT NOT NULL, project_root TEXT NOT NULL, harness TEXT NOT NULL, allowed_tools TEXT NOT NULL, created_at REAL NOT NULL, provider_session_id TEXT, state TEXT NOT NULL, seq INTEGER NOT NULL, process_group INTEGER, process_start REAL); CREATE TABLE IF NOT EXISTS events (session_id TEXT NOT NULL, seq INTEGER NOT NULL, type TEXT NOT NULL, data TEXT NOT NULL, ts REAL NOT NULL, PRIMARY KEY(session_id, seq));", nil, nil, nil) == SQLITE_OK
+              sqlite3_exec(db, "PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, job_id TEXT NOT NULL, project_root TEXT NOT NULL, harness TEXT NOT NULL, allowed_tools TEXT NOT NULL, created_at REAL NOT NULL, provider_session_id TEXT, state TEXT NOT NULL, seq INTEGER NOT NULL, process_group INTEGER, process_start REAL, profile TEXT); CREATE TABLE IF NOT EXISTS events (session_id TEXT NOT NULL, seq INTEGER NOT NULL, type TEXT NOT NULL, data TEXT NOT NULL, ts REAL NOT NULL, PRIMARY KEY(session_id, seq));", nil, nil, nil) == SQLITE_OK
         else { throw ManagedSessionError(code: "internal", message: "The managed session database could not be opened.") }
         // Databases from before process tracking gain its two columns.
         if sqlite3_exec(db, "SELECT process_group FROM sessions LIMIT 0", nil, nil, nil) != SQLITE_OK,
            sqlite3_exec(db, "ALTER TABLE sessions ADD COLUMN process_group INTEGER; ALTER TABLE sessions ADD COLUMN process_start REAL;", nil, nil, nil) != SQLITE_OK {
+            throw ManagedSessionError(code: "internal", message: "The managed session database could not be upgraded.")
+        }
+        // Databases from before profiles gain the column; their sessions keep the default environment.
+        if sqlite3_exec(db, "SELECT profile FROM sessions LIMIT 0", nil, nil, nil) != SQLITE_OK,
+           sqlite3_exec(db, "ALTER TABLE sessions ADD COLUMN profile TEXT;", nil, nil, nil) != SQLITE_OK {
             throw ManagedSessionError(code: "internal", message: "The managed session database could not be upgraded.")
         }
         chmod(path, 0o600)
@@ -61,22 +68,22 @@ final class ManagedSessionStore {
     private func text(_ statement: OpaquePointer?, _ column: Int32) -> String? { sqlite3_column_text(statement, column).map { String(cString: $0) } }
 
     func save(_ r: ManagedSessionRecord) throws {
-        try run("INSERT INTO sessions (id, job_id, project_root, harness, allowed_tools, created_at, provider_session_id, state, seq, process_group, process_start) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET provider_session_id=excluded.provider_session_id, state=excluded.state, seq=excluded.seq, process_group=excluded.process_group, process_start=excluded.process_start",
-                [r.id, r.jobId, r.projectRoot, r.harness, controlJSON(r.allowedTools), r.createdAt, r.providerSessionId, r.state, r.seq, r.processGroup.map { Int($0) }, r.processStart])
+        try run("INSERT INTO sessions (id, job_id, project_root, harness, allowed_tools, created_at, provider_session_id, state, seq, process_group, process_start, profile) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET provider_session_id=excluded.provider_session_id, state=excluded.state, seq=excluded.seq, process_group=excluded.process_group, process_start=excluded.process_start",
+                [r.id, r.jobId, r.projectRoot, r.harness, controlJSON(r.allowedTools), r.createdAt, r.providerSessionId, r.state, r.seq, r.processGroup.map { Int($0) }, r.processStart, r.profile])
     }
     func append(_ sessionId: String, seq: Int, type: String, data: [String: Any], ts: Double) throws {
         try run("INSERT INTO events VALUES (?,?,?,?,?)", [sessionId, seq, type, controlJSON(data), ts])
     }
     func records() -> [ManagedSessionRecord] {
         var statement: OpaquePointer?, rows: [ManagedSessionRecord] = []
-        guard sqlite3_prepare_v2(db, "SELECT id, job_id, project_root, harness, allowed_tools, created_at, provider_session_id, state, seq, process_group, process_start FROM sessions ORDER BY created_at", -1, &statement, nil) == SQLITE_OK else { return [] }
+        guard sqlite3_prepare_v2(db, "SELECT id, job_id, project_root, harness, allowed_tools, created_at, provider_session_id, state, seq, process_group, process_start, profile FROM sessions ORDER BY created_at", -1, &statement, nil) == SQLITE_OK else { return [] }
         defer { sqlite3_finalize(statement) }
         while sqlite3_step(statement) == SQLITE_ROW {
             let tools = (try? JSONSerialization.jsonObject(with: Data((text(statement, 4) ?? "[]").utf8))) as? [String] ?? []
             rows.append(ManagedSessionRecord(id: text(statement, 0) ?? "", jobId: text(statement, 1) ?? "", projectRoot: text(statement, 2) ?? "", harness: text(statement, 3) ?? "", allowedTools: tools,
                                              createdAt: sqlite3_column_double(statement, 5), providerSessionId: text(statement, 6), state: text(statement, 7) ?? "detached", seq: Int(sqlite3_column_int64(statement, 8)),
                                              processGroup: sqlite3_column_type(statement, 9) == SQLITE_NULL ? nil : sqlite3_column_int(statement, 9),
-                                             processStart: sqlite3_column_type(statement, 10) == SQLITE_NULL ? nil : sqlite3_column_double(statement, 10)))
+                                             processStart: sqlite3_column_type(statement, 10) == SQLITE_NULL ? nil : sqlite3_column_double(statement, 10), profile: text(statement, 11)))
         }
         return rows
     }
@@ -161,6 +168,7 @@ final class ManagedSessionController {
     let queue = DispatchQueue(label: "studio.agentislands.control")
     private let store: ManagedSessionStore
     private let registry: [String: HarnessRegistration]
+    private let profiles: () -> [ManagedProfile]
     private var records: [String: ManagedSessionRecord] = [:]
     private var adapters: [String: HarnessAdapter] = [:]
     private var subscribers: [String: [ObjectIdentifier: ControlConnection]] = [:]
@@ -170,8 +178,8 @@ final class ManagedSessionController {
     /// Called on the control queue after any session changes state.
     var onChange: (() -> Void)?
 
-    init(store: ManagedSessionStore, registry: [String: HarnessRegistration]) {
-        self.store = store; self.registry = registry
+    init(store: ManagedSessionStore, registry: [String: HarnessRegistration], profiles: @escaping () -> [ManagedProfile] = { [] }) {
+        self.store = store; self.registry = registry; self.profiles = profiles
         for var record in store.records() {
             // No harness process outlives the app that started it: one left by a crash is killed here, but only while
             // its pid still names the process we started. Reopened sessions wait for session.resume.
@@ -193,7 +201,8 @@ final class ManagedSessionController {
     func health() -> [String: Any] {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development"
         let harnesses = Dictionary(uniqueKeysWithValues: managedHarnessNames.map { ($0, registry[$0]?.isAvailable() == true ? "available" : "missing") })
-        return ["protocol": 1, "version": version, "sessions": records.values.filter { $0.state != "closed" }.count, "harnesses": harnesses]
+        let available = profiles().filter { $0.enabled }.compactMap { profile in managedProfileHarness.first { $0.value == profile.harness }.map { ["id": profile.id, "name": profile.name, "harness": $0.key] } }
+        return ["protocol": 1, "version": version, "sessions": records.values.filter { $0.state != "closed" }.count, "harnesses": harnesses, "profiles": available]
     }
 
     /// Handles one request on the control queue; the result reaches `reply`, failures are thrown.
@@ -264,9 +273,16 @@ final class ManagedSessionController {
         guard let tools = body["allowedTools"] as? [String], tools.count <= 64,
               tools.allSatisfy({ !$0.isEmpty && $0.count <= 200 && !$0.hasPrefix("-") && $0.unicodeScalars.allSatisfy { $0.value >= 32 } }) else { throw invalid("allowedTools must be a list of tool names.") }
         let prompt = try validPrompt(body["prompt"])
+        var profileId: String?
+        if let value = body["profile"], !(value is NSNull) {
+            guard let id = value as? String, id.range(of: "^[a-z][a-z0-9-]{0,31}$", options: .regularExpression) != nil else { throw invalid("profile must be a profile id.") }
+            guard managedProfileHarness[harness] != nil else { throw invalid("The \(harness) harness has no profiles.") }
+            profileId = id
+        }
         guard let registration = registry[harness], registration.isAvailable() else { throw ManagedSessionError(code: "harness_unavailable", message: "This harness is not installed on this Mac.") }
-        var record = ManagedSessionRecord(id: UUID().uuidString.lowercased(), jobId: jobId, projectRoot: projectRoot, harness: harness, allowedTools: tools, createdAt: Date().timeIntervalSince1970, providerSessionId: nil, state: "running", seq: 0)
-        let adapter = attach(registration.make(HarnessContext(jobId: jobId, projectRoot: projectRoot, allowedTools: tools, providerSessionId: nil)), to: record.id)
+        let profile = try enabledProfile(profileId, harness: harness)
+        var record = ManagedSessionRecord(id: UUID().uuidString.lowercased(), jobId: jobId, projectRoot: projectRoot, harness: harness, allowedTools: tools, createdAt: Date().timeIntervalSince1970, providerSessionId: nil, state: "running", seq: 0, profile: profileId)
+        let adapter = attach(registration.make(HarnessContext(jobId: jobId, projectRoot: projectRoot, allowedTools: tools, providerSessionId: nil, profile: profile)), to: record.id)
         try adapter.start(prompt: prompt)
         record.providerSessionId = adapter.providerSessionId
         track(&record, adapter)
@@ -280,12 +296,22 @@ final class ManagedSessionController {
         guard adapters[record.id] == nil else { return record.dictionary }
         guard let registration = registry[record.harness], registration.isAvailable() else { throw ManagedSessionError(code: "harness_unavailable", message: "This harness is not installed on this Mac.") }
         guard let providerId = record.providerSessionId else { throw ManagedSessionError(code: "not_resumable", message: "The harness never confirmed a conversation to resume.") }
-        let adapter = attach(registration.make(HarnessContext(jobId: record.jobId, projectRoot: record.projectRoot, allowedTools: record.allowedTools, providerSessionId: providerId)), to: record.id)
+        let profile = try enabledProfile(record.profile, harness: record.harness)
+        let adapter = attach(registration.make(HarnessContext(jobId: record.jobId, projectRoot: record.projectRoot, allowedTools: record.allowedTools, providerSessionId: providerId, profile: profile)), to: record.id)
         guard adapter.capabilities.supportsResume else { throw ManagedSessionError(code: "not_resumable", message: "This harness cannot resume a conversation.") }
         try adapter.resume(providerSessionId: providerId)
         adapters[record.id] = adapter
         record.state = "idle"; try update(record)
         return record.dictionary.merging(["capabilities": adapter.capabilities.dictionary]) { $1 }
+    }
+
+    /// The profile a session asks for; nil when it asks for none. One that is missing, disabled or of another harness is refused.
+    private func enabledProfile(_ id: String?, harness: String) throws -> ManagedProfile? {
+        guard let id else { return nil }
+        guard let wanted = managedProfileHarness[harness], let profile = profiles().first(where: { $0.id == id && $0.enabled && $0.harness == wanted }) else {
+            throw ManagedSessionError(code: "profile_unavailable", message: "Agent Islands has no enabled \(harness) profile named \(id).")
+        }
+        return profile
     }
 
     private func attach(_ adapter: HarnessAdapter, to id: String) -> HarnessAdapter {

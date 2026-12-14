@@ -110,6 +110,9 @@ def _checked(who: ingress_config.Client, body: Any) -> dict[str, Any]:
     request_id, project_id, instruction = body.get("request_id"), body.get("project_id"), body.get("instruction")
     acceptance, title = body.get("acceptance") or [], body.get("title")
     implementer = body.get("implementer") or "claude-code"
+    # The account a job runs under is the owner's choice: the project's default applies.
+    if "profile" in body:
+        raise Refused(400, "invalid_request", "profile cannot be set by a client; the project's default applies.")
     if not isinstance(request_id, str) or not REQUEST_ID_RE.match(request_id):
         raise Refused(400, "invalid_request", "request_id must be 1-80 letters, digits, '.', '_' or '-'.")
     if not isinstance(instruction, str) or not instruction.strip():
@@ -197,7 +200,8 @@ class Ingress:
         raise Refused(405, "method_not_allowed", "Method not allowed.")
 
     def _projects(self, who: ingress_config.Client) -> list[dict[str, Any]]:
-        return [p for p in client.request("GET", "/v1/projects").get("projects", []) if p.get("id") in who.projects]
+        return [{k: v for k, v in p.items() if k != "profile"}
+                for p in client.request("GET", "/v1/projects").get("projects", []) if p.get("id") in who.projects]
 
     def _create(self, who: ingress_config.Client, body: bytes, settings: ingress_config.Settings) -> tuple[int, Any]:
         try:

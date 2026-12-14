@@ -52,6 +52,20 @@ def test_a_malformed_request_is_refused(plugin, factory, entry, changes, status)
     assert said == []
 
 
+def test_a_client_cannot_choose_a_profile(plugin, factory, entry):
+    door, _, said = make(plugin)
+    status, reply = door.handle("POST", "/v1/requests", entry.auth(), entry.body(profile="claude-work"))
+    assert status == 400 and reply["error"]["code"] == "invalid_request" and "profile" in reply["error"]["message"]
+    assert door.handle("POST", "/v1/requests", entry.auth(), entry.body(profile=None))[0] == 400
+    assert said == [] and factory.job_rows() == 0
+    _, listed = door.handle("GET", "/v1/projects", entry.auth(), b"")
+    assert listed["projects"] and all("profile" not in p for p in listed["projects"])
+    door.handle("POST", "/v1/requests", entry.auth(), entry.body())
+    door.decide_text("R-1", True)
+    sent = [r["body"] for r in factory.requests if r["method"] == "POST" and r["path"] == "/v1/jobs"]
+    assert sent[0]["execution"] == {"implementer": "claude-code"}  # the factory applies the project's default
+
+
 def test_accepting_creates_one_job_for_the_client_principal(plugin, factory, entry):
     door, _, _ = make(plugin)
     door.handle("POST", "/v1/requests", entry.auth(), entry.body())

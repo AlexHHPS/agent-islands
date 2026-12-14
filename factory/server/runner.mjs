@@ -136,7 +136,7 @@ export class Runner{
    await untilConnected(this.control,signal);
    // A restart between session.start and saving its id must adopt the app's session instead of opening a second one.
    const root=realPath(this.workspace(attempt));
-   const started=(resume&&(await this.control.request('session.list')).sessions?.find(s=>s.jobId===jobKey(row.id)&&realPath(s.projectRoot)===root))||await this.control.request('session.start',{jobId:jobKey(row.id),projectRoot:this.workspace(attempt),harness:row.implementer,prompt:row.prompt,allowedTools:project.allowedTools});
+   const started=(resume&&(await this.control.request('session.list')).sessions?.find(s=>s.jobId===jobKey(row.id)&&realPath(s.projectRoot)===root))||await this.control.request('session.start',{jobId:jobKey(row.id),projectRoot:this.workspace(attempt),harness:row.implementer,prompt:row.prompt,allowedTools:project.allowedTools,...(row.profile?{profile:row.profile}:{})});
    this.store.saveSession(attempt.id,{sessionId:started.sessionId,harness:row.implementer,providerSessionId:started.providerSessionId,state:started.state});
    session=this.store.session(attempt.id);
    // A cancel that arrived while session.start was in flight found no session to interrupt.

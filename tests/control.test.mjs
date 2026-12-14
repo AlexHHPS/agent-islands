@@ -144,13 +144,68 @@ try{
   const e=client();assert.equal(ok(await e.request('session.list')).sessions.find(s=>s.sessionId===orphaned).state,'detached');e.close();
   await stopServer(server);server=null;
 
+  // A session started with a profile runs under that profile's configuration, also after a restart; without one nothing changes.
+  const fakeClaude=resolve('tests/fixtures/fake-claude'),workRoot=join(root,'claude-work'),inherited=process.env.CLAUDE_CONFIG_DIR??null;
+  const profile=(id,name,extra={})=>({id,name,harness:'claude',executable:fakeClaude,configRoot:join(root,id),...extra});
+  const listed=[profile('claude','Claude Code',{defaultProfile:true}),profile('claude-work','Work'),profile('claude-off','Off',{enabled:false}),profile('codex-work','Codex work',{harness:'codex'})];
+  server=await startServer({AI_PROFILES:JSON.stringify(listed)});
+  const p=client();
+  assert.deepEqual(ok(await p.request('health')).profiles,[{id:'claude',name:'Claude Code',harness:'claude-code'},{id:'claude-work',name:'Work',harness:'claude-code'},{id:'codex-work',name:'Codex work',harness:'codex'}]);
+  const turn=async(c,sessionId,afterSeq=0)=>{const done=await c.until(e=>e.sessionId===sessionId&&e.type==='result'&&e.seq>afterSeq);assert.equal(done.data.status,'completed');return done};
+  const startWith=async(c,extra)=>{const s=ok(await c.request('session.start',{...base,...extra}));ok(await c.request('session.subscribe',{sessionId:s.sessionId,afterSeq:0}));await turn(c,s.sessionId);return s};
+  const plain=await startWith(p,{prompt:'no profile'});
+  assert.equal(plain.profile,null);
+  call=calls().at(-1);assert.equal(call.prompt,'no profile');assert.equal(call.configDir,inherited,'without a profile the harness keeps the default environment');assert.equal(call.profile,null);
+  const work=await startWith(p,{prompt:'with profile',profile:'claude-work'});
+  assert.equal(work.profile,'claude-work');
+  call=calls().at(-1);assert.equal(call.prompt,'with profile');assert.equal(call.configDir,workRoot,'the chosen profile reaches the harness process');assert.equal(call.profile,'claude-work');
+  await startWith(p,{prompt:'default profile',profile:'claude'});
+  call=calls().at(-1);assert.equal(call.configDir,null,'the default profile uses the harness default configuration');assert.equal(call.profile,'claude');
+  for(const id of ['claude-nope','claude-off','codex-work']){
+    const refused=await p.request('session.start',{...base,profile:id});
+    failsWith(refused,'profile_unavailable');assert.match(refused.error.message,new RegExp(id));
+  }
+  failsWith(await p.request('session.start',{...base,profile:'Not A Profile'}),'invalid_request');
+  failsWith(await p.request('session.start',{...base,profile:7}),'invalid_request');
+  failsWith(await p.request('session.start',{...base,harness:'pi',profile:'claude-work'}),'invalid_request');
+  p.close();
+  await stopServer(server);
+  server=await startServer({AI_PROFILES:JSON.stringify(listed)});
+  const q=client();
+  const kept=ok(await q.request('session.list')).sessions.find(s=>s.sessionId===work.sessionId);
+  assert.equal(kept.profile,'claude-work');assert.equal(kept.state,'detached');
+  assert.equal(ok(await q.request('session.resume',{sessionId:work.sessionId})).profile,'claude-work');
+  ok(await q.request('session.subscribe',{sessionId:work.sessionId,afterSeq:kept.seq}));
+  ok(await q.request('session.send',{sessionId:work.sessionId,prompt:'after restart with profile'}));
+  await turn(q,work.sessionId,kept.seq);
+  call=calls().at(-1);assert.equal(call.prompt,'after restart with profile');assert.equal(call.configDir,workRoot,'a resumed session keeps its profile');
+  q.close();
+  await stopServer(server);
+  server=await startServer({AI_PROFILES:JSON.stringify(listed.filter(x=>x.id!=='claude-work'))});
+  const gone=client();
+  failsWith(await gone.request('session.resume',{sessionId:work.sessionId}),'profile_unavailable');
+  assert.equal(ok(await gone.request('session.resume',{sessionId:plain.sessionId})).profile,null,'a session without a profile resumes as before');
+  gone.close();
+  await stopServer(server);server=null;
+
+  // A database from before profiles is upgraded in place and its sessions keep no profile.
+  const oldDb=join(root,'old.sqlite');
+  execFileSync('sqlite3',[oldDb,"CREATE TABLE sessions (id TEXT PRIMARY KEY, job_id TEXT NOT NULL, project_root TEXT NOT NULL, harness TEXT NOT NULL, allowed_tools TEXT NOT NULL, created_at REAL NOT NULL, provider_session_id TEXT, state TEXT NOT NULL, seq INTEGER NOT NULL, process_group INTEGER, process_start REAL); INSERT INTO sessions VALUES ('old-session','JOB-0','"+project+"','claude-code','[]',1,'old-provider','idle',0,NULL,NULL);"],{stdio:'pipe'});
+  server=await startServer({AI_CONTROL_DB:oldDb,AI_PROFILES:JSON.stringify(listed)});
+  const o=client();
+  const old=ok(await o.request('session.list')).sessions.find(s=>s.sessionId==='old-session');
+  assert.equal(old.profile,null);assert.equal(old.state,'detached');
+  assert.equal((await startWith(o,{prompt:'upgraded',profile:'claude-work'})).profile,'claude-work');
+  o.close();
+  await stopServer(server);server=null;
+
   // Without a claude binary the harness is reported missing and refused.
   server=await startServer({AI_CLAUDE_BIN:join(root,'absent')});
   const c=client();
   assert.equal(ok(await c.request('health')).harnesses['claude-code'],'missing');
   failsWith(await c.request('session.start',base),'harness_unavailable');
   c.close();
-  console.log('PASS control socket: private socket, health, managed claude-code turns, replay, process-group interrupt, restore and resume, SIGKILL escalation, close mid-turn, leftover harness killed at relaunch');
+  console.log('PASS control socket: private socket, health, managed claude-code turns, replay, process-group interrupt, restore and resume, SIGKILL escalation, close mid-turn, leftover harness killed at relaunch, profiles');
 }finally{
   if(server)await stopServer(server);
   rmSync(root,{recursive:true,force:true});
