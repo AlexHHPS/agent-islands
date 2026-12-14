@@ -30,12 +30,15 @@ function ensureProjects(file){
 }
 
 const isText=value=>typeof value==='string'&&value.trim().length>0;
+const isRecord=value=>typeof value==='object'&&value!==null&&!Array.isArray(value);
 function validProject(p){
  return isText(p?.id)&&isText(p.name)&&isText(p.repo)&&isAbsolute(p.repo)&&isText(p.recipes?.test)
   &&Array.isArray(p.harnesses)&&p.harnesses.every(h=>HARNESSES.includes(h))&&Array.isArray(p.allowedTools)&&p.allowedTools.every(isText)
   &&(p.default_branch===undefined||isText(p.default_branch))
   &&(p.implementer===undefined||p.harnesses.includes(p.implementer))
-  &&(p.profile===undefined||isProfile(p.profile))&&(p.profiles===undefined||Array.isArray(p.profiles)&&p.profiles.every(isProfile));
+  &&(p.profile===undefined||isProfile(p.profile))
+  &&(p.harnessProfiles===undefined||isRecord(p.harnessProfiles)&&Object.entries(p.harnessProfiles).every(([h,id])=>p.harnesses.includes(h)&&isProfile(id)))
+  &&(p.profiles===undefined||Array.isArray(p.profiles)&&p.profiles.every(isProfile));
 }
 
 export function readProjects(file){

@@ -100,6 +100,12 @@ try{
  writeRegistry(home,repo,{id:'second',name:'Second',implementer:'codex'});
  const own=await api('POST','/v1/jobs',jobBody({project_id:'second',execution:{}}));
  assert.equal(own.status,201);assert.equal(own.body.job.implementer,'codex','a job that names no implementer runs on the project\'s own');
+ writeRegistry(home,repo,{id:'second',name:'Second',profile:'claude-work',harnessProfiles:{codex:'codex-work'}});
+ const perHarness=await api('POST','/v1/jobs',jobBody({project_id:'second',execution:{implementer:'codex'}}));
+ assert.equal(perHarness.status,201);assert.equal(perHarness.body.job.profile,'codex-work','a harness with its own default profile runs under it');
+ assert.equal((await api('POST','/v1/jobs',jobBody({project_id:'second'}))).body.job.profile,'claude-work','the other harnesses keep the project default');
+ writeRegistry(home,repo,{id:'second',name:'Second',harnessProfiles:{codex:'Not A Profile'}});
+ assert.equal((await api('GET','/v1/projects')).status,500,'a malformed per-harness profile makes the registry invalid');
  writeRegistry(home,repo,{id:'second',name:'Second',profiles:'claude-personal'});
  assert.equal((await api('GET','/v1/projects')).status,500,'a malformed profile list makes the registry invalid');
  writeRegistry(home,repo,{id:'second',name:'Second'});

@@ -21,8 +21,8 @@ export function validateJobBody(body,{projects,harnesses,profiles=[],hasPrincipa
  if(harnesses[implementer]!=='available')return bad(`The ${implementer} harness is not available in Agent Islands right now.`);
  const requested=execution?.profile??null;
  if(requested!==null&&!isProfile(requested))return bad('execution.profile must be a profile id such as claude-work.');
- // A project default names one harness's profile; a job on another harness runs without it.
- const fallback=project.profile??null,elsewhere=fallback!==null&&profiles.some(p=>p.id===fallback&&p.harness!==implementer);
+ // A project default names one harness's profile; a job on another harness runs on that harness's own default, or without one.
+ const fallback=project.harnessProfiles?.[implementer]??project.profile??null,elsewhere=fallback!==null&&profiles.some(p=>p.id===fallback&&p.harness!==implementer);
  const profile=requested??(elsewhere?null:fallback);
  if(profile!==null){
   if(project.profiles&&!project.profiles.includes(profile))return bad(`The project does not allow the ${profile} profile.`);

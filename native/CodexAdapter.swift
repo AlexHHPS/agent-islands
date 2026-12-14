@@ -5,9 +5,10 @@ import Foundation
 /// One server process per session: `initialize`, then `thread/start` (or `thread/resume` with the stored thread id),
 /// then one `turn/start` per prompt. A turn ends with its `turn/completed` status, never with the stream closing.
 /// Interrupt is `turn/interrupt`, confirmed by that turn's `interrupted` status; if the turn has not ended 5 s later,
-/// the process group is terminated and the exit confirms it. The sandbox is workspace-write with approvals never,
+/// the process group is terminated and the exit confirms it. Approvals are never,
 /// so no approval request can block a headless turn; any that still arrives is declined.
-/// Codex takes no tool list: the request's allowedTools are not enforced here, the sandbox is the only limit.
+/// Codex takes no tool list: the sandbox is the only limit. It is workspace-write unless the request allows a bare
+/// `Bash` (the open terminal other harnesses get), which lifts it so simulators, emulators and adb can be reached.
 final class CodexAdapter: HarnessAdapter {
     let capabilities = HarnessCapabilities(supportsResume: true, supportsInterrupt: true, supportsInteractiveApproval: false, supportsStructuredUsage: true, supportsAttachments: false)
     var onEvent: ((String, [String: Any]) -> Void)?
@@ -120,7 +121,7 @@ final class CodexAdapter: HarnessAdapter {
         switch method {
         case "initialize":
             write(["method": "initialized"])
-            var params: [String: Any] = ["cwd": context.projectRoot, "sandbox": "workspace-write", "approvalPolicy": "never"]
+            var params: [String: Any] = ["cwd": context.projectRoot, "sandbox": context.allowedTools.contains("Bash") ? "danger-full-access" : "workspace-write", "approvalPolicy": "never"]
             if let threadId { params["threadId"] = threadId; params["excludeTurns"] = true; request("thread/resume", params) } else { request("thread/start", params) }
         case "thread/start", "thread/resume":
             threadId = (result["thread"] as? [String: Any])?["id"] as? String ?? threadId
