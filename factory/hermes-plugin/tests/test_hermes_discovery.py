@@ -91,6 +91,34 @@ def test_tool_refuses_without_a_bound_local_turn(hermes_home, factory, monkeypat
     assert factory.requests == []
 
 
+# The toolsets a factory job on the hermes implementer can get (native/HermesAdapter.swift passes nothing else to -t).
+IMPLEMENTER_TOOLSETS = ["file", "terminal"]
+FACTORY_TOOLS = {"project_list", "job_create", "job_get", "job_cancel", "artifact_list"}
+
+
+def _tool_names(enabled):
+    from model_tools import get_tool_definitions
+    return {d["function"]["name"] for d in get_tool_definitions(enabled_toolsets=enabled, quiet_mode=True)}
+
+
+def test_the_hermes_implementer_toolsets_hold_no_factory_or_messaging_tools(hermes_home):
+    assert FACTORY_TOOLS <= _tool_names(["agent_islands_factory"]), "the plugin's tools are loaded in this Hermes"
+    assert _tool_names(["file"]) == {"read_file", "write_file", "patch", "search_files"}
+    assert _tool_names(IMPLEMENTER_TOOLSETS) == {"read_file", "write_file", "patch", "search_files", "terminal",
+                                                 "process_manage"}
+
+
+def test_the_tool_search_bridge_reaches_only_the_implementer_toolsets(hermes_home):
+    deferral = pytest.importorskip("tools.deferral", reason="this Python lacks the tool search dependencies")
+    from model_tools import get_tool_definitions
+
+    definitions = get_tool_definitions(enabled_toolsets=IMPLEMENTER_TOOLSETS, quiet_mode=True)
+    reachable = deferral.scoped_deferrable_names(definitions)
+    assert reachable <= _tool_names(IMPLEMENTER_TOOLSETS) and not reachable & FACTORY_TOOLS
+    # With every toolset on, the same bridge does reach the factory tools: the limit is the toolset list.
+    assert FACTORY_TOOLS <= deferral.scoped_deferrable_names(get_tool_definitions(enabled_toolsets=None, quiet_mode=True))
+
+
 def test_command_identity_comes_from_the_gateway_source(hermes_home, factory):
     from gateway.config import Platform
     from gateway.session import SessionSource

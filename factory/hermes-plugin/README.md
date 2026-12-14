@@ -3,7 +3,7 @@
 Lets Hermes create and follow Agent Islands factory jobs:
 
 - **Tools for the model** (toolset `agent_islands_factory`): `project_list`, `job_create` (`project_id`,
-  `title`, `prompt`, `implementer` = `claude-code` | `codex` | `pi`, default `claude-code`, optional
+  `title`, `prompt`, `implementer` = `claude-code` | `codex` | `pi` | `vibe` | `hermes`, default `claude-code`, optional
   `profile` = the Agent Islands profile (account) that runs the job, e.g. `claude-work`), `job_get`,
   `job_cancel`, `artifact_list`. `project_list` shows each project's default `profile` and the `profiles`
   Agent Islands reports for its harnesses.
@@ -27,7 +27,23 @@ a project may set `"profile": "claude-work"` (its default) and `"profiles": ["cl
 (the only ones it accepts; without the list, any profile the app reports for the harness). The factory refuses
 a job whose profile the project does not accept, or that Agent Islands does not report as enabled for the
 job's harness. A project default that belongs to another harness does not apply: such a job runs without a
-profile unless it names its own. `pi` has no profiles.
+profile unless it names its own. `pi`, `vibe` and `hermes` have no profiles: naming one for them is refused.
+
+## The `hermes` implementer
+
+A job on `hermes` runs in the same Hermes that hosts this plugin, where a local session is the owner. Agent
+Islands keeps such a job away from the factory in two ways, both checked by its tests:
+
+- The session is started with `-t file` (plus `terminal` only when the project allows a bare `Bash`), and Hermes
+  freezes those toolsets for the session's lifetime. The `agent_islands_factory` toolset, messaging, cron,
+  delegation and MCP servers are never among them, and `tool_search` reaches only the session's own toolsets.
+- Hermes runs a prompt that starts with `/` as a gateway command, without the model and whatever the
+  toolsets, so `/cancel JOB-1` or `/accept R-1` sent as a job prompt would act for the owner. Agent Islands puts
+  a fixed first line before every prompt it sends, so no job prompt is ever a command.
+
+A project that allows a bare `Bash` gives the job a shell, as it does on every other harness; a shell can
+run any program the owner can, `hermes` included. Keep `Bash` scoped (for example `Bash(node --test*)`, which
+gives `hermes`, `vibe` and `pi` no shell at all) unless the project is trusted with one.
 
 ## Identity
 
@@ -63,7 +79,7 @@ A cloud assistant never gets the factory token. It talks to a small listener the
 | Read it | `GET /v1/requests/<request_id>` |
 | Cancel it | `POST /v1/requests/<request_id>/cancel` |
 | Its files | `GET /v1/requests/<request_id>/artifacts` and `?path=<path>` |
-| Projects it may use | `GET /v1/projects` |
+| Projects it may use | `GET /v1/projects`: each with `harnesses` (registered) and `implementers` (those the app can run now) |
 
 - Each client has its own credential (`Authorization: Bearer …`), stored as a SHA-256 in
   `~/Library/Application Support/Agent Islands/factory/ingress.json` (owner-only; a looser mode is refused).
@@ -80,8 +96,14 @@ A cloud assistant never gets the factory token. It talks to a small listener the
   local Hermes session (CLI, TUI, Desktop) or a messaging platform whose sender is in that platform's
   `<PLATFORM>_ALLOWED_USERS` and linked as `<platform>:<id>: owner`. A client cannot decide its own request.
 - A job names the client as its principal and `ingress` as its channel. A client sees only its own requests.
-- A client cannot choose a profile: a request with a `profile` field is refused, and its job runs under the
-  project's default.
+- A client cannot choose a profile: a request with a `profile` field is refused (400), and its job runs under
+  the project's default. The owner can lift this for one client with `ingress_admin.py profiles <client>`
+  (`--off` takes it back; `add --choose-profile` sets it from the start). The setting lives in `ingress.json`,
+  which no request can write. For such a client `GET /v1/projects` also lists each project's default
+  `profile` and the `profiles` it may name (enabled in the app, for one of the project's harnesses and inside
+  the project's allow-list), and a `profile` in the request is passed to the factory, which checks it exactly
+  like one the owner chose; a profile the project does not allow or that belongs to another implementer is
+  refused with 400. The owner's message names the chosen profile. Other clients never see profile names.
 - When that job is ready for review, failed or blocked, or the request is declined, the client gets a mail
   built from a template: state, test counts, changed file names, image artifacts and a `status.json`. No code,
   no logs, no model call. A failed send is retried; mail grants nothing.
@@ -91,6 +113,7 @@ Set it up with `ingress_admin.py` (in the installed plugin directory):
 ```sh
 python3 ingress_admin.py add instinct --email <the client's inbox> --project factory-demo   # prints the credential once
 python3 ingress_admin.py smtp --host <smtp host> --port 587 --user <account> --from <address>  # asks for the password
+python3 ingress_admin.py profiles instinct          # instinct may choose its jobs' profile; "profiles instinct --off" undoes it
 python3 ingress_admin.py risk     # asks for the TypeSafe key; "risk --off" makes every request wait again
 python3 ingress_admin.py list
 python3 ingress_admin.py remove instinct

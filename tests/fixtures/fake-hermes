@@ -1,0 +1,32 @@
+#!/usr/bin/env node
+// Stands in for `hermes chat -Q --query-file -`: records its argv and stdin, prints the reply as plain text and, as Hermes does,
+// `session_id: <id>` on stderr when it exits. The gateway's sessions are files in FAKE_HERMES_STATE, each with the flags it was
+// created with: a resume that changes them is refused. SIGINT is recorded as the gateway interrupt the real client sends.
+const {appendFileSync,existsSync,writeFileSync,readFileSync}=require('node:fs');
+const {spawn}=require('node:child_process');
+const {randomBytes}=require('node:crypto');
+const {join}=require('node:path');
+const args=process.argv.slice(2),state=process.env.FAKE_HERMES_STATE;
+const value=flag=>{const i=args.indexOf(flag);return i<0?undefined:args[i+1]};
+const query=readFileSync(0,'utf8');
+appendFileSync(join(state,'calls.jsonl'),JSON.stringify({args,cwd:process.cwd(),query})+'\n');
+const fail=(message,code)=>{process.stderr.write('Error: '+message+'\n');process.exit(code)};
+if(args[0]!=='chat'||!args.includes('-Q')||value('--query-file')!=='-')fail('unsupported invocation',2);
+// A query that starts with / never reaches the model: the gateway runs it as a command.
+if(query.startsWith('/')){appendFileSync(join(state,'commands.jsonl'),JSON.stringify({command:query})+'\n');process.stdout.write('command ran\n');process.exit(0)}
+const resume=value('--resume'),sessionId=resume??'local-'+randomBytes(8).toString('hex'),file=join(state,sessionId+'.json');
+const launch={toolsets:value('-t'),cwd:value('--in'),yolo:args.includes('--yolo'),source:value('--source')};
+if(resume&&!existsSync(file))fail("No session found matching '"+resume+"'.",1);
+const session=existsSync(file)?JSON.parse(readFileSync(file,'utf8')):{launch,history:[]};
+if(JSON.stringify(session.launch)!==JSON.stringify(launch))fail('Resume retains gateway session policy; creation overrides are unsupported on resume.',2);
+const prompt=query.slice(query.indexOf('\n\n')+2);
+session.history.push(prompt);writeFileSync(file,JSON.stringify(session));
+const end=(text,code=0)=>{if(text)process.stdout.write(text+'\n');process.stderr.write('\nsession_id: '+sessionId+'\n');process.exit(code)};
+if(prompt.includes('CRASH')){process.stderr.write('fake crash\n');process.exit(3)}
+if(prompt.includes('FAIL')){process.stderr.write('Error: fake provider failure\n');end('',1)}
+if(prompt.includes('SLOW')||prompt.includes('STUCK')){
+  const child=spawn('sleep',['120'],{stdio:'ignore'});
+  writeFileSync(join(state,'child.pid'),String(child.pid));writeFileSync(join(state,'client.pid'),String(process.pid));
+  process.on('SIGINT',()=>{if(prompt.includes('STUCK'))return;appendFileSync(join(state,'interrupts.jsonl'),JSON.stringify({sessionId})+'\n');child.kill();end('',130)});
+  setInterval(()=>{},1000);
+} else end(prompt.includes('RECALL')?'first: '+session.history[0]:'done: '+prompt);

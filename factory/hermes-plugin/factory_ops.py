@@ -13,7 +13,7 @@ from typing import Any, Callable, Mapping, Optional
 
 from . import client, identity
 
-IMPLEMENTERS = ("claude-code", "codex", "pi")
+IMPLEMENTERS = ("claude-code", "codex", "pi", "vibe", "hermes")
 JOB_ID_RE = re.compile(r"^JOB-\d+$")
 PROFILE_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 NOT_LINKED = "This account is not linked to the factory."

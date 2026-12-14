@@ -39,7 +39,7 @@ const failsWith=(reply,code)=>{assert.equal(reply.ok,false,JSON.stringify(reply)
 
 let server;
 try{
-  execFileSync('swiftc',['-swift-version','5','native/ManagedSession.swift','native/CodexAdapter.swift','native/PiAdapter.swift','native/Control.swift','tests/ControlServerMain.swift','-o',binary,'-lsqlite3'],{stdio:'pipe'});
+  execFileSync('swiftc',['-swift-version','5','native/ManagedSession.swift','native/CodexAdapter.swift','native/PiAdapter.swift','native/VibeAdapter.swift','native/HermesAdapter.swift','native/Control.swift','tests/ControlServerMain.swift','-o',binary,'-lsqlite3'],{stdio:'pipe'});
   server=await startServer();
   assert.equal(statSync(dir).mode&0o777,0o700,'control directory is private');
   assert.equal(statSync(join(dir,'control.sock')).mode&0o777,0o600,'control socket is private');
@@ -47,11 +47,12 @@ try{
 
   const a=client();
   const health=ok(await a.request('health'));
-  assert.deepEqual(health.harnesses,{'claude-code':'available',codex:'missing',pi:'missing'});
+  assert.deepEqual(health.harnesses,{'claude-code':'available',codex:'missing',pi:'missing',vibe:'missing',hermes:'missing'});
   assert.equal(health.protocol,1);assert.equal(typeof health.version,'string');assert.equal(health.sessions,0);
   failsWith(await a.request('nope'),'unknown_op');
   const base={jobId:'JOB-1',projectRoot:project,harness:'claude-code',prompt:'add sum',allowedTools:['Read','Bash(git status:*)']};
-  failsWith(await a.request('session.start',{...base,harness:'pi'}),'harness_unavailable');
+  for(const harness of ['pi','vibe','hermes'])failsWith(await a.request('session.start',{...base,harness}),'harness_unavailable');
+  failsWith(await a.request('session.start',{...base,harness:'shell'}),'invalid_request');
   failsWith(await a.request('session.start',{...base,allowedTools:['--dangerously-skip-permissions']}),'invalid_request');
   failsWith(await a.request('session.start',{...base,projectRoot:join(root,'missing')}),'invalid_request');
   failsWith(await a.request('session.start',{...base,jobId:'../x'}),'invalid_request');
@@ -167,7 +168,7 @@ try{
   }
   failsWith(await p.request('session.start',{...base,profile:'Not A Profile'}),'invalid_request');
   failsWith(await p.request('session.start',{...base,profile:7}),'invalid_request');
-  failsWith(await p.request('session.start',{...base,harness:'pi',profile:'claude-work'}),'invalid_request');
+  for(const harness of ['pi','vibe','hermes'])failsWith(await p.request('session.start',{...base,harness,profile:'claude-work'}),'invalid_request');
   p.close();
   await stopServer(server);
   server=await startServer({AI_PROFILES:JSON.stringify(listed)});

@@ -6,7 +6,7 @@ import Foundation
         let environment = ProcessInfo.processInfo.environment
         guard let directory = environment["AI_CONTROL_DIR"], let database = environment["AI_CONTROL_DB"] else { print("FAIL control server: AI_CONTROL_DIR and AI_CONTROL_DB are required"); exit(64) }
         signal(SIGPIPE, SIG_IGN); signal(SIGTERM, SIG_IGN)
-        // AI_CLAUDE_BIN, AI_CODEX_BIN and AI_PI_BIN point each harness at a test double; an unset or absent one is missing.
+        // AI_CLAUDE_BIN, AI_CODEX_BIN, AI_PI_BIN, AI_VIBE_BIN and AI_HERMES_BIN point each harness at a test double; an unset or absent one is missing.
         let binary = { (name: String) in environment["AI_\(name.uppercased())_BIN"].flatMap { FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil } }
         let registry = managedHarnessRegistry(binary: binary, environment: { environment })
         // AI_PROFILES is a JSON list of profiles: id, name, harness, executable, configRoot and optionally defaultProfile, enabled.
