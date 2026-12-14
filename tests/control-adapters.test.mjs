@@ -150,6 +150,11 @@ async function codexChecks(a){
   assert.equal(failed.data.text,'first: add sum','the next turn resumes the same thread');
   assert.equal(lines(join(codexState,'in.jsonl')).filter(m=>m.method==='thread/start').length,starts);
   assert.equal(ok(await a.request('session.list')).sessions.find(s=>s.sessionId===sessionId).providerSessionId,threadId);
+  // A bare Bash is the open terminal: Codex has no tool list, so it lifts the sandbox instead.
+  const open=ok(await a.request('session.start',{...base,jobId:'JOB-CX-OPEN',allowedTools:['Read','Bash']}));
+  const threadStarts=()=>lines(join(codexState,'in.jsonl')).filter(m=>m.method==='thread/start');
+  for(let i=0;i<100&&threadStarts().length===starts;i++)await new Promise(r=>setTimeout(r,100));
+  assert.deepEqual(threadStarts().at(-1).params,{cwd:open.projectRoot,sandbox:'danger-full-access',approvalPolicy:'never'});
   return {sessionId,threadId,lastSeq:failed.seq};
 }
 

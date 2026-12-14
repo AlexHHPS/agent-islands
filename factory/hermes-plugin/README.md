@@ -26,8 +26,9 @@ applies, and with no default the harness runs as it does without profiles. In th
 a project may set `"implementer": "codex"` (the harness of a job that names none; Claude Code otherwise), `"profile": "claude-work"` (its default) and `"profiles": ["claude-work", "claude-personal"]`
 (the only ones it accepts; without the list, any profile the app reports for the harness). The factory refuses
 a job whose profile the project does not accept, or that Agent Islands does not report as enabled for the
-job's harness. A project default that belongs to another harness does not apply: such a job runs without a
-profile unless it names its own. `pi`, `vibe` and `hermes` have no profiles: naming one for them is refused.
+job's harness. A project default that belongs to another harness does not apply: such a job runs under that
+harness's entry in `"harnessProfiles": {"codex": "codex-personal"}` if the project has one, and otherwise
+without a profile unless it names its own. `pi`, `vibe` and `hermes` have no profiles: naming one for them is refused.
 
 ## The `hermes` implementer
 
