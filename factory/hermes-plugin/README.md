@@ -79,6 +79,7 @@ A cloud assistant never gets the factory token. It talks to a small listener the
 | Create a request | `POST /v1/requests` with `request_id`, `project_id`, `instruction`, optional `acceptance` (list), `title`, `implementer`, `continues` |
 | Its requests | `GET /v1/requests`: the newest 50, each with its state, job and result |
 | Read it | `GET /v1/requests/<request_id>` |
+| Wait for news | `GET /v1/requests/<request_id>?wait=50&status=<the status it knows>` or `GET /v1/requests?wait=50&etag=<the list's etag>` |
 | Cancel it | `POST /v1/requests/<request_id>/cancel` |
 | Its files | `GET /v1/requests/<request_id>/artifacts` and `?path=<path>` |
 | What can run now | `GET /v1/capacity`: each implementer's `state`, the `left_percent` and `resets_at` of its usage where the agent reports it (Codex), and the factory's `jobs` (`active`, `queued`) |
@@ -99,6 +100,11 @@ A cloud assistant never gets the factory token. It talks to a small listener the
   local Hermes session (CLI, TUI, Desktop) or a messaging platform whose sender is in that platform's
   `<PLATFORM>_ALLOWED_USERS` and linked as `<platform>:<id>: owner`. A client cannot decide its own request.
 - A job names the client as its principal and `ingress` as its channel. A client sees only its own requests.
+- Work takes as long as it takes: a request is answered at once with its id, and the client follows it without
+  holding a connection for the whole job. A read with `wait` (at most 50 seconds) is held until the request leaves
+  the `status` the client named, or its list stops matching the `etag` it named, and then answers as usual; when
+  nothing changed it answers the same as before and the client asks again. At most 16 reads wait at once; one
+  more is answered immediately.
 - `continues` names an earlier request of the same client in the same project: the new job starts from the commit
   that one ended on, so feedback ("keep going", "change this") builds on the work instead of starting again. The
   earlier request must have a result (409 `not_ready` otherwise); the owner's message names what it continues.

@@ -5,6 +5,7 @@ factory job only when the owner accepts it, and the job names the client as its 
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -29,6 +30,7 @@ MAX_PROMPT = 3000
 MAX_PENDING = 20
 MAX_PER_HOUR = 30
 MAX_LISTED = 50
+MAX_WAIT_S = 50.0  # one waiting read; the client asks again
 KEPT_PER_CLIENT = 200
 QUOTE = "│ "
 UNPRINTABLE_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\u2028\u2029]")
@@ -47,6 +49,31 @@ class Refused(Exception):
 
 def _error(code: str, message: str) -> dict[str, Any]:
     return {"error": {"code": code, "message": message}}
+
+
+def _etag(listed: list[dict[str, Any]]) -> str:
+    """Changes whenever any listed request does, so a client can wait for news with one call."""
+    return hashlib.sha256(json.dumps(listed, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+
+
+def held(method: str, target: str, status: int, payload: Any) -> bool:
+    """True while a waiting read (``?wait=``) still shows what the client already knows: the ``status`` it
+    named for one request, or the ``etag`` it named for its list."""
+    url = urlsplit(target)
+    if method != "GET" or status != 200 or not isinstance(payload, dict) or not url.path.startswith("/v1/requests"):
+        return False
+    known = parse_qs(url.query)
+    if "request" in payload:
+        return known.get("status", [None])[0] == payload["request"].get("status")
+    return "etag" in payload and known.get("etag", [None])[0] == payload["etag"]
+
+
+def wait_seconds(target: str) -> float:
+    try:
+        asked = float(parse_qs(urlsplit(target).query).get("wait", ["0"])[0])
+    except ValueError:
+        return 0.0
+    return max(0.0, min(asked, MAX_WAIT_S)) if asked == asked else 0.0
 
 
 def source_message_id(client_id: str, request_id: str) -> str:
@@ -203,8 +230,9 @@ class Ingress:
         if method == "GET" and url.path == "/v1/capacity":
             return 200, self._capacity()
         if method == "GET" and url.path == "/v1/requests":
-            return 200, {"requests": [{**self._view(r), "created_at": r.get("created_at")}
-                                      for r in self._requests.of(who.id)[:MAX_LISTED]]}
+            listed = [{**self._view(r), "created_at": r.get("created_at")}
+                      for r in self._requests.of(who.id)[:MAX_LISTED]]
+            return 200, {"requests": listed, "etag": _etag(listed)}
         if method == "POST" and url.path == "/v1/requests":
             return self._create(who, body, settings)
         route = REQUEST_ROUTE_RE.match(url.path)
