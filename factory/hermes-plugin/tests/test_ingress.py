@@ -1,6 +1,7 @@
 """External entry: a client credential, closed operations, and nothing runs before the owner accepts."""
 import asyncio
 import json
+import time
 import types
 import urllib.error
 import urllib.request
@@ -336,3 +337,47 @@ def test_a_client_lists_its_requests_and_reads_the_capacity(plugin, factory, ent
     assert capacity["implementers"]["hermes"] == {"state": "missing", "left_percent": None, "resets_at": None}
     assert "codex-work" not in json.dumps(capacity)  # no client learns which accounts exist
     assert door.handle("GET", "/v1/capacity", "", b"")[0] == 401
+
+
+def test_a_waiting_read_returns_when_the_request_changes(plugin, factory, entry, monkeypatch):
+    pytest.importorskip("aiohttp")
+    from aiohttp import web
+    monkeypatch.setattr(plugin.ingress_http, "WAIT_POLL_S", 0.05)
+    door, _, _ = make(plugin)
+
+    def call(path):
+        request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers={"Authorization": entry.auth()})
+        started = time.monotonic()
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return json.loads(response.read()), time.monotonic() - started
+
+    async def scenario():
+        nonlocal port
+        runner = web.AppRunner(plugin.ingress_http.application(door), access_log=None)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        port = site._server.sockets[0].getsockname()[1]
+        try:
+            door.handle("POST", "/v1/requests", entry.auth(), entry.body())
+            known = (await asyncio.to_thread(call, "/v1/requests"))[0]["etag"]
+            one = asyncio.create_task(asyncio.to_thread(call, "/v1/requests/req-104?wait=8&status=pending_approval"))
+            every = asyncio.create_task(asyncio.to_thread(call, f"/v1/requests?wait=8&etag={known}"))
+            await asyncio.sleep(0.4)
+            assert not one.done() and not every.done()
+            door.decide_text("R-1", True)
+            return [await one, await every,
+                    await asyncio.to_thread(call, "/v1/requests/req-104?wait=8&status=running"),  # already differs
+                    await asyncio.to_thread(call, "/v1/requests/req-104?wait=0.3&status=queued"),  # gives up
+                    await asyncio.to_thread(call, "/v1/requests/req-104?wait=nan&status=queued")]
+        finally:
+            await runner.cleanup()
+
+    port = 0
+    one, every, differs, gave_up, invalid = asyncio.run(scenario())
+    assert one[0]["request"]["status"] == "queued" and 0.3 < one[1] < 5
+    assert every[0]["requests"][0]["status"] == "queued" and every[1] < 5
+    assert differs[1] < 1 and gave_up[0]["request"]["status"] == "queued" and 0.25 < gave_up[1] < 3
+    assert invalid[1] < 1
+    assert plugin.ingress.wait_seconds("/v1/requests?wait=9999") == plugin.ingress.MAX_WAIT_S
+    assert not plugin.ingress.held("POST", "/v1/requests?etag=x", 200, {"etag": "x"})
