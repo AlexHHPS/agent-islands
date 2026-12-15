@@ -1,6 +1,6 @@
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {createWriteStream,mkdirSync,readFileSync,writeFileSync,readdirSync} from 'node:fs';
+import {createWriteStream,mkdirSync,readFileSync,writeFileSync,readdirSync,existsSync,lstatSync,statSync,copyFileSync,rmSync} from 'node:fs';
 import {join,relative,dirname,isAbsolute,sep} from 'node:path';
 import {once} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -40,6 +40,24 @@ export async function runRecipe(recipe,cwd,logFile,{signal,timeout=RECIPE_TIMEOU
   signal?.throwIfAborted();
   return code??1;
  }finally{clearTimeout(timer);clearTimeout(killTimer);signal?.removeEventListener('abort',stop);log.end();await once(log,'finish')}
+}
+
+export const REPORT_DIR='.factory-report';
+const REPORT_FILE=/^\w[\w .-]{0,80}\.(?:md|txt|json|png|jpe?g|webp|gif)$/i,REPORT_MAX_FILES=20,REPORT_MAX_BYTES=5*1024*1024;
+/** Moves the report an agent left for the owner out of the workspace into the job's artifacts, so it is never committed. Returns how many files were kept. */
+export function collectReport(workspace,dir){
+ const from=join(workspace,REPORT_DIR);
+ if(!existsSync(from))return 0;
+ let kept=0;
+ try{
+  // Only plain files with a known type and a bounded size: a link or a folder is left out.
+  if(lstatSync(from).isDirectory())for(const entry of readdirSync(from,{withFileTypes:true})){
+   if(kept>=REPORT_MAX_FILES||!entry.isFile()||!REPORT_FILE.test(entry.name)||statSync(join(from,entry.name)).size>REPORT_MAX_BYTES)continue;
+   mkdirSync(join(dir,'report'),{recursive:true});
+   copyFileSync(join(from,entry.name),join(dir,'report',entry.name));kept++;
+  }
+ }finally{rmSync(from,{recursive:true,force:true})}
+ return kept;
 }
 
 const sha256=file=>createHash('sha256').update(readFileSync(file)).digest('hex');

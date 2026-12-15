@@ -36,18 +36,20 @@ try{
  assert.equal(git(repo,'rev-parse','main'),base,'the project default branch is untouched');
  const dir=join(home,'artifacts',a.id,'attempt-001'),manifest=JSON.parse(readFileSync(join(dir,'manifest.json'),'utf8'));
  assert.equal(manifest.result_sha,done.result_sha);assert.equal(manifest.exit_code,0);
- assert.deepEqual(manifest.artifacts.map(x=>x.path),['checks/test.log','diff.patch']);
+ assert.deepEqual(manifest.artifacts.map(x=>x.path),['checks/test.log','diff.patch','summary.md']);
+ assert.equal(readFileSync(join(dir,'summary.md'),'utf8'),'Done.\n',"the agent's last reply is kept as the job's summary");
+ assert.match(fake.requests.find(r=>r.op==='session.start').prompt,/^Add sum\(a,b\) in sum\.js with a node:test test\.\n\nWhen you finish, write a short report for the product owner in \.factory-report\/REPORT\.md/);
  for(const x of manifest.artifacts)assert.equal(createHash('sha256').update(readFileSync(join(dir,x.path))).digest('hex'),x.sha256,x.path);
  assert.match(readFileSync(join(dir,'checks/test.log'),'utf8'),/pass 1\n[^]*\[exit 0\]/);
  const listed=(await api('GET',`/v1/jobs/${a.id}/artifacts`)).body.artifacts;
- assert.deepEqual(listed.map(x=>x.path),['checks/test.log','diff.patch','manifest.json']);
+ assert.deepEqual(listed.map(x=>x.path).sort(),['checks/test.log','diff.patch','manifest.json','summary.md']);
  const log=await api('GET',`/v1/jobs/${a.id}/artifacts?path=checks/test.log`);
  assert.equal(createHash('sha256').update(log.body).digest('hex'),listed[0].sha256);
  const types=(await api('GET',`/v1/jobs/${a.id}/events`)).body.events.filter(e=>e.type==='state').map(e=>e.data.to);
  assert.deepEqual(types,['preparing','implementing','validating','ready_for_review']);
 
  let notes=(await api('GET','/v1/notifications')).body.notifications;
- assert.equal(notes.length,1);assert.equal(notes[0].job_id,a.id);assert.equal(notes[0].state,'ready_for_review');assert.equal(notes[0].artifact_count,3);assert.equal(notes[0].channel,'local');
+ assert.equal(notes.length,1);assert.equal(notes[0].job_id,a.id);assert.equal(notes[0].state,'ready_for_review');assert.equal(notes[0].artifact_count,4);assert.equal(notes[0].channel,'local');
  assert.deepEqual((await api('POST',`/v1/notifications/${notes[0].id}/ack`)).body,{ok:true});
  assert.deepEqual((await api('GET','/v1/notifications')).body.notifications,[],'an acked notification is not delivered again');
 

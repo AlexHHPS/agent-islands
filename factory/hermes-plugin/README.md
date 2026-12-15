@@ -76,10 +76,12 @@ A cloud assistant never gets the factory token. It talks to a small listener the
 
 | Operation | Call |
 |---|---|
-| Create a request | `POST /v1/requests` with `request_id`, `project_id`, `instruction`, optional `acceptance` (list), `title`, `implementer` |
+| Create a request | `POST /v1/requests` with `request_id`, `project_id`, `instruction`, optional `acceptance` (list), `title`, `implementer`, `continues` |
+| Its requests | `GET /v1/requests`: the newest 50, each with its state, job and result |
 | Read it | `GET /v1/requests/<request_id>` |
 | Cancel it | `POST /v1/requests/<request_id>/cancel` |
 | Its files | `GET /v1/requests/<request_id>/artifacts` and `?path=<path>` |
+| What can run now | `GET /v1/capacity`: each implementer's `state`, the `left_percent` and `resets_at` of its usage where the agent reports it (Codex), and the factory's `jobs` (`active`, `queued`) |
 | Projects it may use | `GET /v1/projects`: each with `harnesses` (registered) and `implementers` (those the app can run now) |
 
 - Each client has its own credential (`Authorization: Bearer …`), stored as a SHA-256 in
@@ -97,6 +99,13 @@ A cloud assistant never gets the factory token. It talks to a small listener the
   local Hermes session (CLI, TUI, Desktop) or a messaging platform whose sender is in that platform's
   `<PLATFORM>_ALLOWED_USERS` and linked as `<platform>:<id>: owner`. A client cannot decide its own request.
 - A job names the client as its principal and `ingress` as its channel. A client sees only its own requests.
+- `continues` names an earlier request of the same client in the same project: the new job starts from the commit
+  that one ended on, so feedback ("keep going", "change this") builds on the work instead of starting again. The
+  earlier request must have a result (409 `not_ready` otherwise); the owner's message names what it continues.
+- Every job's files include `summary.md` (the agent's closing reply) and, when the agent wrote them, `report/REPORT.md`
+  and screenshots under `report/`. Agents are asked for that report in every job; the factory moves it out of the
+  workspace, so it is never committed.
+- `GET /v1/capacity` merges accounts per implementer, so a client never learns which profiles exist.
 - A client cannot choose a profile: a request with a `profile` field is refused (400), and its job runs under
   the project's default. The owner can lift this for one client with `ingress_admin.py profiles <client>`
   (`--off` takes it back; `add --choose-profile` sets it from the start). The setting lives in `ingress.json`,

@@ -37,6 +37,9 @@ try{
  assert.equal(health.version,'9.9.9-fake');assert.equal(health.harnesses.codex,'available');assert.equal(health.harnesses.pi,'missing');assert.equal(health.harnesses.vibe,'available');assert.equal(health.harnesses.hermes,'available');
  assert.deepEqual(health.profiles,profiles);
  assert.deepEqual((await api('GET','/v1/projects')).body,{projects:[{id:'factory-demo',name:'Factory demo',harnesses:['claude-code','codex','pi','vibe','hermes'],implementer:'claude-code',profile:'claude-work',allowed_profiles:null}]});
+ const capacity=(await api('GET','/v1/capacity')).body;
+ assert.deepEqual(capacity.harnesses,health.harnesses);assert.deepEqual(capacity.jobs,{active:0,queued:0});
+ assert.deepEqual(capacity.usage.map(u=>[u.harness,u.profile]),[['codex','codex-work']]);assert('left_percent' in capacity.usage[0]);
  const withProfile=profile=>api('POST','/v1/jobs',jobBody({execution:{implementer:'claude-code',profile}}));
  for(const [profile,message] of [['claude-nope',/claude-nope profile is not available for claude-code/],['codex-work',/codex-work profile is not available for claude-code/],['Not A Profile',/execution\.profile must be/],[7,/execution\.profile must be/]]){
   const refused=await withProfile(profile);

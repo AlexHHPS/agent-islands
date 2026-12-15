@@ -2,7 +2,7 @@ import {join} from 'node:path';
 import {transaction} from './db.mjs';
 import {jobKey,attemptDir} from './store.mjs';
 import {addWorktree,commitPending,resolveCommit,diff} from './git.mjs';
-import {runRecipe,writeManifest} from './artifacts.mjs';
+import {runRecipe,writeManifest,collectReport,REPORT_DIR} from './artifacts.mjs';
 import {writeFileSync,mkdirSync,existsSync,realpathSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {TERMINAL_STATES} from './states.mjs';
@@ -11,6 +11,8 @@ import {followSession,untilConnected,BlockedError} from './session-follow.mjs';
 const HEARTBEAT_MS=5000,INTERRUPT_TIMEOUT_MS=15000,CANCEL_WAIT_MS=2000,CLOSE_TIMEOUT_MS=5000;
 class JobFailure extends Error{}
 const CANCELLED='The job was cancelled on request.';
+// Every agent is asked for a report a person can read; the factory collects it with the job's results.
+const REPORT_NOTE=`\n\nWhen you finish, write a short report for the product owner in ${REPORT_DIR}/REPORT.md: what changed, how to try it and any open question. Put any screenshots you took beside it (png or jpg). That folder is collected with the results of this job and is not committed.`;
 const realPath=path=>existsSync(path)?realpathSync(path):path;
 
 /** Drives one job at a time through preparing → implementing → validating → ready_for_review. */
@@ -136,7 +138,7 @@ export class Runner{
    await untilConnected(this.control,signal);
    // A restart between session.start and saving its id must adopt the app's session instead of opening a second one.
    const root=realPath(this.workspace(attempt));
-   const started=(resume&&(await this.control.request('session.list')).sessions?.find(s=>s.jobId===jobKey(row.id)&&realPath(s.projectRoot)===root))||await this.control.request('session.start',{jobId:jobKey(row.id),projectRoot:this.workspace(attempt),harness:row.implementer,prompt:row.prompt,allowedTools:project.allowedTools,...(row.profile?{profile:row.profile}:{})});
+   const started=(resume&&(await this.control.request('session.list')).sessions?.find(s=>s.jobId===jobKey(row.id)&&realPath(s.projectRoot)===root))||await this.control.request('session.start',{jobId:jobKey(row.id),projectRoot:this.workspace(attempt),harness:row.implementer,prompt:row.prompt+REPORT_NOTE,allowedTools:project.allowedTools,...(row.profile?{profile:row.profile}:{})});
    this.store.saveSession(attempt.id,{sessionId:started.sessionId,harness:row.implementer,providerSessionId:started.providerSessionId,state:started.state});
    session=this.store.session(attempt.id);
    // A cancel that arrived while session.start was in flight found no session to interrupt.
@@ -148,6 +150,7 @@ export class Runner{
   const result=await followSession({store:this.store,control:this.control,jobId:row.id,sessionId:session.session_id,signal,verify:resume});
   if(this.store.jobRow(row.id).cancel_requested){this.store.endStep(step,'cancelled');this.store.transition(row.id,'cancelled',{reason:CANCELLED});return}
   if(result?.status!=='completed')throw new JobFailure(result?.status==='interrupted'?'The agent session was interrupted before finishing.':'The agent session ended with an error.');
+  collectReport(this.workspace(attempt),this.artifactDir(row,attempt));
   const base=this.store.attempt(row.id).base_sha,resultSha=await commitPending(this.workspace(attempt),row.title);
   if(resultSha===base)throw new JobFailure('The agent finished without changing the project.');
   this.store.updateAttempt(attempt.id,{resultSha});
@@ -160,6 +163,8 @@ export class Runner{
   const code=await runRecipe(project.recipes.test,this.workspace(attempt),join(dir,'checks','test.log'),{signal});
   mkdirSync(dir,{recursive:true});
   writeFileSync(join(dir,'diff.patch'),await diff(this.workspace(attempt),current.base_sha,current.result_sha));
+  const reply=this.store.events(row.id,0,100000).filter(e=>e.type==='session.result').pop()?.data?.data?.text;
+  if(typeof reply==='string'&&reply.trim())writeFileSync(join(dir,'summary.md'),reply.trim()+'\n');
   const artifacts=writeManifest(dir,{job_id:jobKey(row.id),attempt:attempt.number,project_id:row.project_id,base_sha:current.base_sha,result_sha:current.result_sha,recipe:project.recipes.test,exit_code:code});
   this.store.endStep(step,code===0?'done':'failed',`exit ${code}`);
   if(this.store.jobRow(row.id).cancel_requested)throw Error(CANCELLED);

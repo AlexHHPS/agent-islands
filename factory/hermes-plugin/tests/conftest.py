@@ -80,6 +80,7 @@ class FakeFactory:
                                           "vibe": "available", "hermes": "missing"}
         self.allowed_profiles: list[str] | None = None
         self.implementer = "claude-code"
+        self.usage: list[dict] = []
 
     def handle(self, method: str, path: str, headers: dict, body: dict | None) -> tuple[int, dict, dict]:
         self.requests.append({"method": method, "path": path, "headers": headers, "body": body})
@@ -92,6 +93,10 @@ class FakeFactory:
         parts = [p for p in url.path.split("/") if p]
         if parts == ["v1", "health"]:
             return 200, {"api": "ok", "harnesses": self.harnesses, "profiles": self.profiles}, {}
+        if parts == ["v1", "capacity"]:
+            states = [job["state"] for job in self.jobs.values()]
+            return 200, {"harnesses": self.harnesses, "usage": self.usage,
+                         "jobs": {"active": states.count("implementing"), "queued": states.count("queued")}}, {}
         if parts == ["v1", "projects"]:
             return 200, {"projects": [{"id": "factory-demo", "name": "factory-demo",
                                        "harnesses": ["claude-code", "codex", "pi", "vibe", "hermes"], "profile": "claude-work",
