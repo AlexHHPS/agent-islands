@@ -293,3 +293,46 @@ def test_the_listener_serves_loopback_http(plugin, factory, entry):
     unauthorized, created, oversized = asyncio.run(scenario())
     assert unauthorized[0] == 401 and created[0] == 202 and oversized[0] == 413
     assert len(said) == 1
+
+
+def test_a_request_continues_an_earlier_result(plugin, factory, entry):
+    door, _, said = make(plugin)
+    door.handle("POST", "/v1/requests", entry.auth(), entry.body())
+
+    def more(who="instinct", **changes):
+        fields = {"request_id": "req-105", "continues": "req-104", **changes}
+        return door.handle("POST", "/v1/requests", entry.auth(who), entry.body(**fields))
+
+    assert more()[0] == 409  # nothing ran yet
+    door.decide_text("R-1", True)
+    assert more()[1]["error"]["code"] == "not_ready"
+    factory.jobs["JOB-1"].update(state="ready_for_review", result_sha="a" * 40)
+    assert more(continues="req-999")[0] == 404 and more(continues="../x")[0] == 400 and more(continues=7)[0] == 400
+    assert more(who="muse")[0] == 404  # another client's result cannot be built on
+    status, reply = more()
+    assert status == 202 and reply["request"]["continues"] == "req-104"
+    assert said[-1].startswith("R-2 · instinct · claude-code job in factory-demo · continues req-104\n")
+    door.decide_text("R-2", True)
+    started = [r["body"]["base_commit"] for r in factory.requests if r["method"] == "POST" and r["path"] == "/v1/jobs"]
+    assert started == [None, "a" * 40]
+
+
+def test_a_client_lists_its_requests_and_reads_the_capacity(plugin, factory, entry):
+    door, _, _ = make(plugin)
+    door.handle("POST", "/v1/requests", entry.auth(), entry.body())
+    door.handle("POST", "/v1/requests", entry.auth(), entry.body(request_id="req-105"))
+    door.handle("POST", "/v1/requests", entry.auth("muse"), entry.body(request_id="m-1"))
+    door.decide_text("R-1", True)
+    listed = door.handle("GET", "/v1/requests", entry.auth(), b"")[1]["requests"]
+    assert [(r["request_id"], r["status"], r["job_id"]) for r in listed] == [
+        ("req-105", "pending_approval", None), ("req-104", "queued", "JOB-1")]
+    assert listed[0]["created_at"] and "continues" not in listed[0]
+    factory.usage = [{"harness": "codex", "profile": "codex-work", "left_percent": 12, "resets_at": "2026-12-20T08:00:00.000Z"},
+                     {"harness": "codex", "profile": "codex-personal", "left_percent": 80, "resets_at": None},
+                     {"harness": "codex", "profile": None, "left_percent": None, "resets_at": None}]
+    status, capacity = door.handle("GET", "/v1/capacity", entry.auth(), b"")
+    assert status == 200 and capacity["jobs"] == {"active": 0, "queued": 1}
+    assert capacity["implementers"]["codex"] == {"state": "available", "left_percent": 80, "resets_at": None}
+    assert capacity["implementers"]["hermes"] == {"state": "missing", "left_percent": None, "resets_at": None}
+    assert "codex-work" not in json.dumps(capacity)  # no client learns which accounts exist
+    assert door.handle("GET", "/v1/capacity", "", b"")[0] == 401

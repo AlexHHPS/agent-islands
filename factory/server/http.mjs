@@ -5,7 +5,8 @@ import {join} from 'node:path';
 import {parseJobKey,attemptDir} from './store.mjs';
 import {validateJobBody} from './validate.mjs';
 import {isSafeArtifactPath} from './artifacts.mjs';
-import {TERMINAL_STATES} from './states.mjs';
+import {TERMINAL_STATES,ACTIVE_STATES} from './states.mjs';
+import {readUsage} from '../night/usage.mjs';
 
 const MAX_BODY=64*1024;
 const digest=value=>createHash('sha256').update(String(value)).digest();
@@ -25,6 +26,12 @@ export function createApi({store,runner,control,config,projects,principals=()=>[
  const routes=[
   ['GET',/^\/v1\/health$/,()=>[200,{api:'ok',db:store.get('SELECT 1 AS ok').ok===1?'ok':'error',daemon_connected:control.connected,version:control.connected&&control.health?.version||config.version,harnesses:control.harnesses,profiles:control.profiles}]],
   ['GET',/^\/v1\/projects$/,()=>[200,{projects:projects().map(({id,name,harnesses,implementer='claude-code',profile=null,profiles=null})=>({id,name,harnesses,implementer,profile,allowed_profiles:profiles}))}]],
+  // What a planner needs before it starts work: which agents can run, the usage each account has left, and how busy the factory is.
+  ['GET',/^\/v1\/capacity$/,()=>{
+   const codex=control.profiles.filter(p=>p.harness==='codex').map(p=>p.id),jobs=store.jobs();
+   const usage=(codex.length?codex:[null]).map(profile=>{const u=readUsage('codex',profile);return {harness:'codex',profile,left_percent:u.leftPercent,resets_at:u.resetsAt?new Date(u.resetsAt).toISOString():null}});
+   return [200,{harnesses:control.harnesses,usage,jobs:{active:jobs.filter(j=>ACTIVE_STATES.includes(j.state)).length,queued:jobs.filter(j=>j.state==='queued').length}}];
+  }],
   ['POST',/^\/v1\/jobs$/,async req=>{
    const registered=projects(),named=principals();store.syncProjects(registered,named);
    const checked=validateJobBody(await readJson(req),{projects:registered,harnesses:control.harnesses,profiles:control.profiles,hasPrincipal:id=>(id==='owner'||named.includes(id))&&store.hasPrincipal(id)});

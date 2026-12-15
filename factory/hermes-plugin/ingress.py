@@ -28,6 +28,7 @@ MAX_ACCEPTANCE = 20
 MAX_PROMPT = 3000
 MAX_PENDING = 20
 MAX_PER_HOUR = 30
+MAX_LISTED = 50
 KEPT_PER_CLIENT = 200
 QUOTE = "│ "
 UNPRINTABLE_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\u2028\u2029]")
@@ -72,6 +73,10 @@ class Requests:
     def numbered(self, number: int) -> Optional[dict[str, Any]]:
         return next((r for r in self._all().values() if r["n"] == number), None)
 
+    def of(self, client_id: str) -> list[dict[str, Any]]:
+        """One client's requests, newest first."""
+        return sorted((r for r in self._all().values() if r["client"] == client_id), key=lambda r: -r["n"])
+
     def pending(self) -> list[dict[str, Any]]:
         return [r for r in self._all().values() if r["status"] == PENDING]
 
@@ -109,7 +114,9 @@ def _checked(who: ingress_config.Client, body: Any) -> dict[str, Any]:
         raise Refused(400, "invalid_request", "The request body must be a JSON object.")
     request_id, project_id, instruction = body.get("request_id"), body.get("project_id"), body.get("instruction")
     acceptance, title = body.get("acceptance") or [], body.get("title")
-    implementer = body.get("implementer") or None
+    implementer, continues = body.get("implementer") or None, body.get("continues")
+    if continues is not None and not (isinstance(continues, str) and REQUEST_ID_RE.match(continues)):
+        raise Refused(400, "invalid_request", "continues must be the request_id of an earlier request.")
     # The account a job runs under is the owner's choice: the project's default applies, unless the owner
     # let this client choose (ingress_admin.py profiles); the factory then checks it like an owner's choice.
     profile = body.get("profile")
@@ -139,7 +146,8 @@ def _checked(who: ingress_config.Client, body: Any) -> dict[str, Any]:
         raise Refused(400, "invalid_request", f"instruction and acceptance together must fit in {MAX_PROMPT} characters.")
     return {"client": who.id, "request_id": request_id, "project_id": project_id,
             "title": (title or instruction.strip().splitlines()[0][:80]).strip(), "prompt": prompt,
-            "implementer": implementer, **({"profile": profile} if profile else {})}
+            "implementer": implementer, **({"profile": profile} if profile else {}),
+            **({"continues": continues} if continues else {})}
 
 
 # Jev's level decides: these run at once, "major" also tells the owner, anything else waits for the owner.
@@ -154,6 +162,8 @@ def announcement(entry: Mapping[str, Any]) -> str:
     head = f"R-{entry['n']} · {entry['client']} · {entry['implementer']} job in {entry['project_id']}"
     if entry.get("profile"):
         head += f" · profile {entry['profile']}"
+    if entry.get("continues"):
+        head += f" · continues {entry['continues']}"
     if entry.get("job_id"):
         return f"{head}\nRisk: {entry['risk']}. Started as {entry['job_id']}; /cancel {entry['job_id']} stops it.\n\n{quoted}"
     return (f"{head}\nRisk: {entry.get('risk') or 'not assessed'}. Waiting for you.\n\n{quoted}\n\n"
@@ -190,6 +200,11 @@ class Ingress:
             return 200, {"ok": True, "client": who.id}
         if method == "GET" and url.path == "/v1/projects":
             return 200, {"projects": self._projects(who)}
+        if method == "GET" and url.path == "/v1/capacity":
+            return 200, self._capacity()
+        if method == "GET" and url.path == "/v1/requests":
+            return 200, {"requests": [{**self._view(r), "created_at": r.get("created_at")}
+                                      for r in self._requests.of(who.id)[:MAX_LISTED]]}
         if method == "POST" and url.path == "/v1/requests":
             return self._create(who, body, settings)
         route = REQUEST_ROUTE_RE.match(url.path)
@@ -212,6 +227,21 @@ class Ingress:
         running, known = health.get("harnesses") or {}, health.get("profiles") or []
         return [self._offer(p, running, known if who.choose_profile else None)
                 for p in client.request("GET", "/v1/projects").get("projects", []) if p.get("id") in who.projects]
+
+    @staticmethod
+    def _capacity() -> dict[str, Any]:
+        """Which implementers can run, the usage left where the agent reports it, and how busy the factory is.
+        Accounts are merged per implementer, so a client never learns which profiles exist."""
+        report = client.request("GET", "/v1/capacity")
+        implementers: dict[str, dict[str, Any]] = {name: {"state": state, "left_percent": None, "resets_at": None}
+                                                   for name, state in (report.get("harnesses") or {}).items()}
+        for row in report.get("usage") or []:
+            known, left = implementers.get(row.get("harness")), row.get("left_percent")
+            if known is not None and isinstance(left, (int, float)) and left > (known["left_percent"] or -1):
+                known.update(left_percent=left, resets_at=row.get("resets_at"))
+        jobs = report.get("jobs") or {}
+        return {"implementers": implementers, "jobs": {"active": int(jobs.get("active") or 0),
+                                                       "queued": int(jobs.get("queued") or 0)}}
 
     @staticmethod
     def _offer(project: Mapping[str, Any], running: Mapping[str, Any], known: Optional[list]) -> dict[str, Any]:
@@ -244,6 +274,12 @@ class Ingress:
             existing = self._requests.find(who.id, fields["request_id"])
             if existing:
                 return 200, {"request": self._view(existing), "already_received": True}
+        if fields.get("continues"):
+            fields["base_commit"] = self._result_to_continue(who, fields)
+        with _lock:
+            existing = self._requests.find(who.id, fields["request_id"])
+            if existing:
+                return 200, {"request": self._view(existing), "already_received": True}
             if sum(1 for r in self._requests.pending() if r["client"] == who.id) >= MAX_PENDING:
                 raise Refused(429, "too_many_pending", "Too many requests are waiting for the owner.")
             if not self._requests.admit(who.id, datetime.now(timezone.utc)):
@@ -253,6 +289,16 @@ class Ingress:
         if entry["status"] == PENDING or entry.get("risk") not in QUIET:
             self.announce(announcement(entry))
         return 202, {"request": self._view(entry)}
+
+    def _result_to_continue(self, who: ingress_config.Client, fields: Mapping[str, Any]) -> str:
+        """The commit an earlier request of the same client and project ended on; the new job starts there."""
+        earlier = self._requests.find(who.id, fields["continues"])
+        if not earlier or earlier["project_id"] != fields["project_id"]:
+            raise Refused(404, "not_found", "continues must name an earlier request of yours in the same project.")
+        sha = earlier["job_id"] and client.request("GET", client.job_path(earlier["job_id"]))["job"].get("result_sha")
+        if not sha:
+            raise Refused(409, "not_ready", "The earlier request has no result to continue from yet.")
+        return str(sha)
 
     def _triage(self, entry: Mapping[str, Any], settings: ingress_config.Settings) -> dict[str, Any]:
         """Asks Jev and starts the job when the level allows it; without a confident answer, or when the
@@ -277,7 +323,8 @@ class Ingress:
     def _view(self, entry: Mapping[str, Any]) -> dict[str, Any]:
         view = {"request_id": entry["request_id"], "status": entry["status"], "project_id": entry["project_id"],
                 "title": entry["title"], "job_id": entry["job_id"], "risk": entry.get("risk"),
-                "result_sha": None, "reason": None}
+                "result_sha": None, "reason": None,
+                **({"continues": entry["continues"]} if entry.get("continues") else {})}
         if entry["job_id"]:
             job = client.request("GET", client.job_path(entry["job_id"]))["job"]
             view.update(status=job.get("state"), result_sha=job.get("result_sha"), reason=job.get("reason"))
@@ -342,7 +389,7 @@ class Ingress:
     def _start(self, entry: Mapping[str, Any]) -> dict[str, Any]:
         source = source_message_id(entry["client"], entry["request_id"])
         body = {"project_id": entry["project_id"], "title": entry["title"], "prompt": entry["prompt"],
-                "base_commit": None, "execution": self._execution(entry),
+                "base_commit": entry.get("base_commit"), "execution": self._execution(entry),
                 "source": {"channel": CHANNEL, "source_message_id": source, "principal": entry["client"]},
                 "idempotency_key": f"{CHANNEL}:{source}"}
         return client.request("POST", "/v1/jobs", body)["job"]

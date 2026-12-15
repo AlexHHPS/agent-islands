@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import {canTransition,assertTransition} from '../factory/server/states.mjs';
 import {validateJobBody} from '../factory/server/validate.mjs';
-import {isSafeArtifactPath,recipeCommand} from '../factory/server/artifacts.mjs';
+import {isSafeArtifactPath,recipeCommand,collectReport} from '../factory/server/artifacts.mjs';
+import {mkdtempSync,mkdirSync,writeFileSync,symlinkSync,readdirSync,existsSync,rmSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
 
 const valid=[['queued','preparing'],['queued','cancelled'],['preparing','implementing'],['implementing','validating'],['validating','ready_for_review'],['validating','failed'],['implementing','blocked'],['implementing','cancelled'],['blocked','cancelled']];
 for(const [from,to] of valid)assert(canTransition(from,to),`${from} -> ${to} must be allowed`);
@@ -39,4 +42,17 @@ for(const path of ['checks/test.log','manifest.json','diff.patch'])assert(isSafe
 for(const path of ['../token','checks/../../token','/etc/passwd','a//b','..','a\\..\\b',''])assert(!isSafeArtifactPath(path),path);
 assert.deepEqual(recipeCommand('node --test'),[process.execPath,['--test']],'node recipes use the bundled runtime, not PATH');
 
-console.log('PASS factory states: transition table, job body validation, artifact paths and recipe command');
+// The report an agent leaves is moved out of the workspace: only plain files of known types are kept.
+const scratch=mkdtempSync(join(tmpdir(),'freport-'));
+try{
+ const work=join(scratch,'work'),out=join(scratch,'out'),report=join(work,'.factory-report');
+ assert.equal(collectReport(work,out),0);
+ mkdirSync(join(report,'nested'),{recursive:true});
+ writeFileSync(join(report,'REPORT.md'),'# Done\n');writeFileSync(join(report,'home screen.png'),'png');
+ writeFileSync(join(report,'run.sh'),'echo');writeFileSync(join(report,'nested','deep.md'),'x');writeFileSync(join(scratch,'secret.md'),'s');
+ symlinkSync(join(scratch,'secret.md'),join(report,'link.md'));
+ assert.equal(collectReport(work,out),2);
+ assert.deepEqual(readdirSync(join(out,'report')).sort(),['REPORT.md','home screen.png']);
+ assert(!existsSync(report),'the report folder does not stay in the workspace');
+}finally{rmSync(scratch,{recursive:true,force:true})}
+console.log('PASS factory states: transition table, job body validation, artifact paths, recipe command and collected report');
