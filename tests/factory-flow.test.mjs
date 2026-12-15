@@ -93,6 +93,18 @@ try{
  assert.equal((await api('POST',`/v1/jobs/${v.id}/cancel`)).body.job.state,'cancelled');
  assert(Date.now()-started<10000,'the running recipe is stopped, not awaited');
 
+ // A job that changes nothing (a check, a diagnosis) is a result when the agent reports; one that says nothing fails.
+ fake.agent=()=>{};
+ const check=(await api('POST','/v1/jobs',jobBody())).body.job;
+ await until(check.id,'implementing');fake.complete(sessionOf(check.id).sessionId,{status:'completed',exitCode:0,text:'All 12 checks pass.'});
+ const checked=await until(check.id,'ready_for_review');
+ assert.equal(checked.result_sha,base,'nothing was committed');assert.match(checked.reason,/^No changes/);
+ assert.equal((await api('GET',`/v1/jobs/${check.id}/artifacts?path=summary.md`)).body.toString().trim(),'All 12 checks pass.');
+ assert.equal(JSON.parse((await api('GET',`/v1/jobs/${check.id}/artifacts?path=manifest.json`)).body).changed,false);
+ const silent=(await api('POST','/v1/jobs',jobBody())).body.job;
+ await until(silent.id,'implementing');fake.complete(sessionOf(silent.id).sessionId,{status:'completed',exitCode:0,text:' '});
+ assert.match((await until(silent.id,'failed')).reason,/without changing the project or reporting anything/);
+
  // A queued job is cancelled immediately; nothing is started for it.
  const e=(await api('POST','/v1/jobs',jobBody())).body.job,f=(await api('POST','/v1/jobs',jobBody())).body.job;
  await until(e.id,'implementing');
@@ -100,7 +112,7 @@ try{
  await api('POST',`/v1/jobs/${e.id}/cancel`);
  await new Promise(r=>setTimeout(r,1200));
  assert.equal(sessionOf(f.id),undefined);
- assert.deepEqual((await api('GET','/v1/notifications?after=0')).body.notifications.map(n=>n.state),['failed'],'cancel does not notify');
+ assert.deepEqual((await api('GET','/v1/notifications?after=0')).body.notifications.map(n=>n.state),['failed','ready_for_review','failed'],'cancel does not notify');
  console.log('PASS factory flow: queued to ready_for_review, single active lease, manifest sha256, outbox and ack, failed tests, confirmed, pending and validating cancel');
 }finally{
  if(factory)await stopFactory(factory);

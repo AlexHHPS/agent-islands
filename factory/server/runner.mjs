@@ -9,10 +9,11 @@ import {TERMINAL_STATES} from './states.mjs';
 import {followSession,untilConnected,BlockedError} from './session-follow.mjs';
 
 const HEARTBEAT_MS=5000,INTERRUPT_TIMEOUT_MS=15000,CANCEL_WAIT_MS=2000,CLOSE_TIMEOUT_MS=5000;
+const NO_CHANGES='No changes: the result is the agent\'s report.';
 class JobFailure extends Error{}
 const CANCELLED='The job was cancelled on request.';
 // Every agent is asked for a report a person can read; the factory collects it with the job's results.
-const REPORT_NOTE=`\n\nWhen you finish, write a short report for the product owner in ${REPORT_DIR}/REPORT.md: what changed, how to try it and any open question. Put any screenshots you took beside it (png or jpg). That folder is collected with the results of this job and is not committed.`;
+const REPORT_NOTE=`\n\nWhen you finish, write a short report for the product owner in ${REPORT_DIR}/REPORT.md: what changed or what you found, how to try it and any open question. A task that only asks you to check, validate or answer something needs no change to the project: then the report and your closing reply are the result. Put any screenshots you took beside it (png or jpg). That folder is collected with the results of this job and is not committed.`;
 const realPath=path=>existsSync(path)?realpathSync(path):path;
 
 /** Drives one job at a time through preparing → implementing → validating → ready_for_review. */
@@ -150,9 +151,10 @@ export class Runner{
   const result=await followSession({store:this.store,control:this.control,jobId:row.id,sessionId:session.session_id,signal,verify:resume});
   if(this.store.jobRow(row.id).cancel_requested){this.store.endStep(step,'cancelled');this.store.transition(row.id,'cancelled',{reason:CANCELLED});return}
   if(result?.status!=='completed')throw new JobFailure(result?.status==='interrupted'?'The agent session was interrupted before finishing.':'The agent session ended with an error.');
-  collectReport(this.workspace(attempt),this.artifactDir(row,attempt));
+  const reported=collectReport(this.workspace(attempt),this.artifactDir(row,attempt));
   const base=this.store.attempt(row.id).base_sha,resultSha=await commitPending(this.workspace(attempt),row.title);
-  if(resultSha===base)throw new JobFailure('The agent finished without changing the project.');
+  // A check or a diagnosis changes nothing and is still a result, as long as the agent said what it found.
+  if(resultSha===base&&!reported&&!String(result.text??'').trim())throw new JobFailure('The agent finished without changing the project or reporting anything.');
   this.store.updateAttempt(attempt.id,{resultSha});
   this.store.endStep(step,'done',resultSha);
   this.store.transition(row.id,'validating',{resultSha});
@@ -165,12 +167,12 @@ export class Runner{
   writeFileSync(join(dir,'diff.patch'),await diff(this.workspace(attempt),current.base_sha,current.result_sha));
   const reply=this.store.events(row.id,0,100000).filter(e=>e.type==='session.result').pop()?.data?.data?.text;
   if(typeof reply==='string'&&reply.trim())writeFileSync(join(dir,'summary.md'),reply.trim()+'\n');
-  const artifacts=writeManifest(dir,{job_id:jobKey(row.id),attempt:attempt.number,project_id:row.project_id,base_sha:current.base_sha,result_sha:current.result_sha,recipe:project.recipes.test,exit_code:code});
+  const artifacts=writeManifest(dir,{job_id:jobKey(row.id),attempt:attempt.number,project_id:row.project_id,base_sha:current.base_sha,result_sha:current.result_sha,changed:current.result_sha!==current.base_sha,recipe:project.recipes.test,exit_code:code});
   this.store.endStep(step,code===0?'done':'failed',`exit ${code}`);
   if(this.store.jobRow(row.id).cancel_requested)throw Error(CANCELLED);
   transaction(this.store.db,()=>{
    this.store.saveArtifacts(attempt.id,artifacts);
-   this.store.transitionRaw(row.id,code===0?'ready_for_review':'failed',{reason:code===0?null:'The project tests failed.',resultSha:current.result_sha});
+   this.store.transitionRaw(row.id,code===0?'ready_for_review':'failed',{reason:code!==0?'The project tests failed.':current.result_sha===current.base_sha?NO_CHANGES:null,resultSha:current.result_sha});
   });
  }
 }
