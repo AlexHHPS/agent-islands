@@ -20,7 +20,7 @@ cp -R native/es.lproj native/en.lproj "$APP/Contents/Resources/"
 cp -R ui "$APP/Contents/Resources/"
 # Ship the daemon, its launchd files and the plugin sources; tests and Python caches stay out of the bundle.
 mkdir -p "$APP/Contents/Resources/factory"
-cp -R factory/server factory/launchd "$APP/Contents/Resources/factory/"
+cp -R factory/server factory/launchd factory/night "$APP/Contents/Resources/factory/"
 rsync -a --exclude tests --exclude pytest.ini --exclude __pycache__ --exclude .pytest_cache factory/hermes-plugin "$APP/Contents/Resources/factory/"
 mkdir -p "$APP/Contents/Resources/licenses"
 cp LICENSE NOTICE THIRD_PARTY_NOTICES.md "$APP/Contents/Resources/licenses/"
