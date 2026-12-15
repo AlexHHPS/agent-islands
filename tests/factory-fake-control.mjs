@@ -38,6 +38,7 @@ export class FakeControl{
  complete(sessionId,data={status:'completed',exitCode:0,text:'Done.'}){
   const session=this.sessions.get(sessionId);
   this.agent(session.projectRoot);
+  this.emit(session,'usage_limits',{windows:{five_hour:{utilization:0.25,resetsAt:4102444800},seven_day:{utilization:0.5,resetsAt:4102444800}}});
   this.emit(session,'message',{role:'assistant',text:'Done.'});
   session.state='idle';this.emit(session,'result',data);
  }

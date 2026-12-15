@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync,mkdirSync,writeFileSync,readFileSync,statSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {codexWindows,codexLimitsIn,codexUsage,isLimitText,parseReset} from '../factory/night/usage.mjs';
+import {codexWindows,codexLimitsIn,codexUsage,claudeWindows,budget,isLimitText,parseReset} from '../factory/night/usage.mjs';
 import {NightQueue} from '../factory/night/queue.mjs';
 import {runNight,nextAt,candidates,renderReport} from '../factory/night/night.mjs';
 
@@ -21,6 +21,10 @@ try{
  const used=codexUsage('codex-personal',{home:root,now:NOW});
  assert.equal(used.leftPercent,13);assert.equal(used.resetsAt,NOW+3600000);assert.match(used.note,/5h 13% left · week 87% left/);
  assert.equal(codexUsage(null,{home:root,now:NOW}).leftPercent,null,'no sessions, no report');
+ assert.deepEqual(used.windows.map(w=>[w.window,w.leftPercent]),[['5h',13],['week',87]]);assert.ok(used.asOf>0);
+ const claude=budget(claudeWindows({five_hour:{utilization:0.9,resetsAt:(NOW-1000)/1000},seven_day:{utilization:0.4,resetsAt:(NOW+86400000)/1000},other:{}},NOW),NOW);
+ assert.deepEqual(claude.windows,[{window:'5h',leftPercent:100,resetsAt:null},{window:'week',leftPercent:60,resetsAt:NOW+86400000}],'a window that already reset is full again');
+ assert.equal(claude.leftPercent,60);assert.equal(budget(claudeWindows(null,NOW)).leftPercent,null);
  assert.ok(isLimitText('You have hit your limit. Resets at 3am'));assert.ok(isLimitText('HTTP 429 Too Many Requests'));assert.ok(!isLimitText('All tests pass.'));
  assert.equal(parseReset('try again in 20 minutes',NOW),NOW+20*60000);
  assert.equal(parseReset('limit reached, resets at 3am',NOW),new Date(2026,11,15,3,0).getTime());

@@ -93,6 +93,13 @@ export class FactoryStore{
  session(attemptId){return this.get('SELECT * FROM sessions WHERE attempt_id=? ORDER BY id DESC LIMIT 1',attemptId)}
  sessionById(sessionId){return this.get('SELECT * FROM sessions WHERE session_id=?',sessionId)}
  lastSessionResult(jobId){const e=this.get("SELECT data FROM events WHERE job_id=? AND type='session.result' ORDER BY seq DESC LIMIT 1",jobId);return e?JSON.parse(e.data).data:null}
+ /** The newest usage report of each profile an implementer ran under, from its jobs' session events. */
+ lastUsageLimits(implementer){
+  const seen=new Map();
+  for(const r of this.all("SELECT j.profile AS profile,e.data AS data,e.ts AS ts FROM events e JOIN jobs j ON j.id=e.job_id WHERE e.type='session.usage_limits' AND j.implementer=? ORDER BY e.id DESC LIMIT 500",implementer))
+   if(!seen.has(r.profile))seen.set(r.profile,{profile:r.profile,windows:JSON.parse(r.data).data?.windows??null,ts:r.ts});
+  return [...seen.values()];
+ }
  recordSessionEvent(jobId,sessionId,event){
   transaction(this.db,()=>{
    const s=this.get('SELECT last_seq FROM sessions WHERE session_id=?',sessionId);

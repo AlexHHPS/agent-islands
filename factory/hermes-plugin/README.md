@@ -82,7 +82,7 @@ A cloud assistant never gets the factory token. It talks to a small listener the
 | Wait for news | `GET /v1/requests/<request_id>?wait=50&status=<the status it knows>` or `GET /v1/requests?wait=50&etag=<the list's etag>` |
 | Cancel it | `POST /v1/requests/<request_id>/cancel` |
 | Its files | `GET /v1/requests/<request_id>/artifacts` and `?path=<path>` |
-| What can run now | `GET /v1/capacity`: each implementer's `state`, the `left_percent` and `resets_at` of its usage where the agent reports it (Codex), and the factory's `jobs` (`active`, `queued`) |
+| What can run now | `GET /v1/capacity`: each implementer's `state`; whether it reports usage at all (`usage_reported`: Codex and Claude Code do, the others only say so when they hit a limit); the `left_percent` and `resets_at` of its tightest window, every window in `windows` (`5h`, `week`) and `as_of`, when that was read (Claude Code's figures are as old as its last job; null until one ran); and the factory's `jobs` (`active`, `queued`) |
 | Projects it may use | `GET /v1/projects`: each with `harnesses` (registered) and `implementers` (those the app can run now) |
 
 - Each client has its own credential (`Authorization: Bearer …`), stored as a SHA-256 in

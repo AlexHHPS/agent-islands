@@ -63,18 +63,19 @@ try{
   ok(await a.request('session.subscribe',{sessionId,afterSeq:0}));
   const first=await a.until(e=>e.type==='result');
   assert.equal(first.data.status,'completed');assert.equal(first.data.text,'done: add sum');
-  assert.deepEqual(a.events.map(e=>e.type),['message','tool','command_output','result']);
-  assert.deepEqual(a.events.map(e=>e.seq),[1,2,3,4]);
+  assert.deepEqual(a.events.map(e=>e.type),['message','tool','command_output','usage_limits','result']);
+  assert.deepEqual(a.events.map(e=>e.seq),[1,2,3,4,5]);
+  assert.equal(a.events[3].data.windows.five_hour.utilization,0.25,'the account windows Claude Code reports reach the subscriber');
   for(const e of a.events){assert.equal(e.event,'session.event');assert.equal(e.sessionId,sessionId);assert.equal(typeof e.ts,'number')}
   let call=calls().at(-1);
   assert.deepEqual(call.args,['-p','--output-format','stream-json','--verbose','--session-id',provider,'--permission-mode','dontAsk','--allowedTools','Read','Bash(git status:*)']);
   assert.equal(call.cwd,realpathSync(project));assert.equal(call.prompt,'add sum');
 
   const late=client();ok(await late.request('session.subscribe',{sessionId,afterSeq:2}));
-  await late.until(e=>e.seq===4);assert.deepEqual(late.events.map(e=>e.seq),[3,4],'replay starts after afterSeq');
+  await late.until(e=>e.seq===5);assert.deepEqual(late.events.map(e=>e.seq),[3,4,5],'replay starts after afterSeq');
 
   ok(await a.request('session.send',{sessionId,prompt:'second'}));
-  assert.equal((await a.until(e=>e.type==='result'&&e.seq>4)).data.status,'completed');
+  assert.equal((await a.until(e=>e.type==='result'&&e.seq>5)).data.status,'completed');
   assert.deepEqual(calls().at(-1).args.slice(4,6),['--resume',provider]);
 
   ok(await a.request('session.send',{sessionId,prompt:'SLOW'}));

@@ -30,6 +30,7 @@ MAX_PROMPT = 3000
 MAX_PENDING = 20
 MAX_PER_HOUR = 30
 MAX_LISTED = 50
+REPORTS_USAGE = frozenset({"claude-code", "codex"})  # the others say nothing until they hit a limit
 MAX_WAIT_S = 50.0  # one waiting read; the client asks again
 KEPT_PER_CLIENT = 200
 QUOTE = "│ "
@@ -258,15 +259,20 @@ class Ingress:
 
     @staticmethod
     def _capacity() -> dict[str, Any]:
-        """Which implementers can run, the usage left where the agent reports it, and how busy the factory is.
+        """Which implementers can run, the usage left where the agent reports it (the tightest window leads, every
+        window is listed, ``as_of`` dates the reading), and how busy the factory is.
         Accounts are merged per implementer, so a client never learns which profiles exist."""
         report = client.request("GET", "/v1/capacity")
-        implementers: dict[str, dict[str, Any]] = {name: {"state": state, "left_percent": None, "resets_at": None}
-                                                   for name, state in (report.get("harnesses") or {}).items()}
+        implementers: dict[str, dict[str, Any]] = {
+            name: {"state": state, "usage_reported": name in REPORTS_USAGE, "left_percent": None, "resets_at": None,
+                   "windows": [], "as_of": None}
+            for name, state in (report.get("harnesses") or {}).items()}
         for row in report.get("usage") or []:
             known, left = implementers.get(row.get("harness")), row.get("left_percent")
             if known is not None and isinstance(left, (int, float)) and left > (known["left_percent"] or -1):
-                known.update(left_percent=left, resets_at=row.get("resets_at"))
+                windows = [{key: w.get(key) for key in ("window", "left_percent", "resets_at")}
+                           for w in row.get("windows") or [] if isinstance(w, dict)]
+                known.update(left_percent=left, resets_at=row.get("resets_at"), windows=windows, as_of=row.get("as_of"))
         jobs = report.get("jobs") or {}
         return {"implementers": implementers, "jobs": {"active": int(jobs.get("active") or 0),
                                                        "queued": int(jobs.get("queued") or 0)}}
