@@ -3,7 +3,24 @@ import {join} from 'node:path';
 import {homedir} from 'node:os';
 
 /** What is known of one agent's subscription budget: `leftPercent` of the tightest window and when that window resets, or nulls when the agent stores no usage. */
-const UNKNOWN={leftPercent:null,resetsAt:null,note:'no usage report'};
+const UNKNOWN={leftPercent:null,resetsAt:null,windows:[],asOf:null,note:'no usage report'};
+const windowName=minutes=>minutes>=10080?'week':minutes?Math.round(minutes/60)+'h':'window';
+
+/** One account's budget from its windows: the tightest one leads, every window is listed, `asOf` says how old the reading is. */
+export function budget(windows,asOf=null){
+ if(!windows.length)return UNKNOWN;
+ const tight=windows.reduce((a,b)=>b.leftPercent<a.leftPercent?b:a);
+ const named=windows.map(w=>({window:windowName(w.minutes),leftPercent:Math.round(w.leftPercent),resetsAt:w.resetsAt}));
+ return {leftPercent:Math.round(tight.leftPercent),resetsAt:tight.resetsAt,windows:named,asOf,note:named.map(w=>`${w.window} ${w.leftPercent}% left`).join(' · ')};
+}
+
+/** The Claude Code windows of one `usage_limits` session event (`unifiedWindows` of its rate limit report). */
+export function claudeWindows(windows,now=Date.now()){
+ return [['five_hour',300],['seven_day',10080]].filter(([k])=>typeof windows?.[k]?.utilization==='number').map(([k,minutes])=>{
+  const w=windows[k],resetsAt=typeof w.resetsAt==='number'?w.resetsAt*1000:null;
+  return {leftPercent:resetsAt!==null&&resetsAt<=now?100:Math.max(0,Math.min(100,100-w.utilization*100)),resetsAt:resetsAt!==null&&resetsAt>now?resetsAt:null,minutes};
+ });
+}
 const LIMIT=/usage limit|rate limit|limit reached|hit your limit|limit exceeded|quota|out of credits|too many requests|\b429\b|resource_exhausted/i;
 
 /** The Codex windows in one `rate_limits` record, as percent left and reset time in ms. */
@@ -42,14 +59,12 @@ function newestFiles(dir,count){
 export function codexUsage(profile,{home=homedir(),now=Date.now()}={}){
  for(const file of newestFiles(join(home,'.'+(profile||'codex'),'sessions'),5)){
   const windows=codexWindows(codexLimitsIn(readFileSync(file,'utf8')),now);
-  if(!windows.length)continue;
-  const tight=windows.reduce((a,b)=>b.leftPercent<a.leftPercent?b:a);
-  return {leftPercent:Math.round(tight.leftPercent),resetsAt:tight.resetsAt,note:windows.map(w=>`${w.minutes>=10080?'week':w.minutes?Math.round(w.minutes/60)+'h':'window'} ${Math.round(w.leftPercent)}% left`).join(' · ')};
+  if(windows.length)return budget(windows,statSync(file).mtimeMs);
  }
  return UNKNOWN;
 }
 
-/** Budget of an agent before a run. Only Codex keeps its usage on disk; the others run until they report a limit. */
+/** Budget of an agent before a run. Only Codex keeps its usage on disk; Claude Code's comes from its last job (see the factory's capacity) and the others run until they report a limit. */
 export function readUsage(harness,profile,options){return harness==='codex'?codexUsage(profile,options):UNKNOWN}
 
 /** True when an agent's own words say it ran out of usage. */

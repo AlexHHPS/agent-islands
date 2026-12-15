@@ -6,7 +6,7 @@ import {parseJobKey,attemptDir} from './store.mjs';
 import {validateJobBody} from './validate.mjs';
 import {isSafeArtifactPath} from './artifacts.mjs';
 import {TERMINAL_STATES,ACTIVE_STATES} from './states.mjs';
-import {readUsage} from '../night/usage.mjs';
+import {readUsage,budget,claudeWindows} from '../night/usage.mjs';
 
 const MAX_BODY=64*1024;
 const digest=value=>createHash('sha256').update(String(value)).digest();
@@ -29,7 +29,11 @@ export function createApi({store,runner,control,config,projects,principals=()=>[
   // What a planner needs before it starts work: which agents can run, the usage each account has left, and how busy the factory is.
   ['GET',/^\/v1\/capacity$/,()=>{
    const codex=control.profiles.filter(p=>p.harness==='codex').map(p=>p.id),jobs=store.jobs();
-   const usage=(codex.length?codex:[null]).map(profile=>{const u=readUsage('codex',profile);return {harness:'codex',profile,left_percent:u.leftPercent,resets_at:u.resetsAt?new Date(u.resetsAt).toISOString():null}});
+   const iso=ms=>ms?new Date(ms).toISOString():null;
+   const row=(harness,profile,u)=>({harness,profile,left_percent:u.leftPercent,resets_at:iso(u.resetsAt),windows:u.windows.map(w=>({window:w.window,left_percent:w.leftPercent,resets_at:iso(w.resetsAt)})),as_of:iso(u.asOf)});
+   // Codex keeps its usage on disk; Claude Code reports it during a job, so its figures are as old as its last job.
+   const usage=[...(codex.length?codex:[null]).map(profile=>row('codex',profile,readUsage('codex',profile))),
+    ...store.lastUsageLimits('claude-code').map(r=>row('claude-code',r.profile,budget(claudeWindows(r.windows),Date.parse(r.ts)||null)))];
    return [200,{harnesses:control.harnesses,usage,jobs:{active:jobs.filter(j=>ACTIVE_STATES.includes(j.state)).length,queued:jobs.filter(j=>j.state==='queued').length}}];
   }],
   ['POST',/^\/v1\/jobs$/,async req=>{

@@ -15,7 +15,7 @@ struct HarnessCapabilities {
 /// One managed harness conversation, driven without a terminal.
 ///
 /// Events go through `onEvent(type, data)`, which may be called from any thread. `type` is one of
-/// `message`, `tool`, `command_output`, `result` or `error`. Every turn started by `start` or `send`
+/// `message`, `tool`, `command_output`, `usage_limits` (Claude Code's account windows), `result` or `error`. Every turn started by `start` or `send`
 /// ends with exactly one `result` event whose `data["status"]` is `completed`, `failed` or
 /// `interrupted`; it is emitted from the provider's own final turn state or from the process exit code,
 /// never inferred from silence. `interrupt()` returns at once; its `result` with status `interrupted` is
@@ -336,6 +336,10 @@ final class ClaudeCodeAdapter: HarnessAdapter {
                 let output = item["content"] as? String ?? ((item["content"] as? [[String: Any]])?.compactMap { $0["text"] as? String }.joined(separator: "\n") ?? "")
                 return ("command_output", ["toolUseId": item["tool_use_id"] as? String ?? "", "text": clipped(output), "isError": item["is_error"] as? Bool ?? false])
             }
+        case "rate_limit_event":
+            // The subscription windows the account has used, as Claude Code reports them on every turn.
+            guard let windows = (event["rate_limit_info"] as? [String: Any])?["unifiedWindows"] as? [String: Any], !windows.isEmpty else { return [] }
+            return [("usage_limits", ["windows": windows])]
         default: return []
         }
     }

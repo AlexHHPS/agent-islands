@@ -50,6 +50,9 @@ try{
 
  let notes=(await api('GET','/v1/notifications')).body.notifications;
  assert.equal(notes.length,1);assert.equal(notes[0].job_id,a.id);assert.equal(notes[0].state,'ready_for_review');assert.equal(notes[0].artifact_count,4);assert.equal(notes[0].channel,'local');
+ const claude=(await api('GET','/v1/capacity')).body.usage.find(u=>u.harness==='claude-code');
+ assert.equal(claude.left_percent,50,'the tightest window leads');assert.deepEqual(claude.windows.map(w=>[w.window,w.left_percent]),[['5h',75],['week',50]]);
+ assert.equal(claude.resets_at,'2100-01-01T00:00:00.000Z');assert.ok(Date.parse(claude.as_of)>0);
  assert.deepEqual((await api('POST',`/v1/notifications/${notes[0].id}/ack`)).body,{ok:true});
  assert.deepEqual((await api('GET','/v1/notifications')).body.notifications,[],'an acked notification is not delivered again');
 

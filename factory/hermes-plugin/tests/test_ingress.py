@@ -329,12 +329,17 @@ def test_a_client_lists_its_requests_and_reads_the_capacity(plugin, factory, ent
         ("req-105", "pending_approval", None), ("req-104", "queued", "JOB-1")]
     assert listed[0]["created_at"] and "continues" not in listed[0]
     factory.usage = [{"harness": "codex", "profile": "codex-work", "left_percent": 12, "resets_at": "2026-12-20T08:00:00.000Z"},
-                     {"harness": "codex", "profile": "codex-personal", "left_percent": 80, "resets_at": None},
+                     {"harness": "codex", "profile": "codex-personal", "left_percent": 80, "resets_at": None,
+                      "windows": [{"window": "5h", "left_percent": 95, "resets_at": None, "secret": "x"},
+                                  {"window": "week", "left_percent": 80, "resets_at": None}], "as_of": "2026-12-15T10:00:00.000Z"},
                      {"harness": "codex", "profile": None, "left_percent": None, "resets_at": None}]
     status, capacity = door.handle("GET", "/v1/capacity", entry.auth(), b"")
     assert status == 200 and capacity["jobs"] == {"active": 0, "queued": 1}
-    assert capacity["implementers"]["codex"] == {"state": "available", "left_percent": 80, "resets_at": None}
-    assert capacity["implementers"]["hermes"] == {"state": "missing", "left_percent": None, "resets_at": None}
+    assert capacity["implementers"]["codex"] == {
+        "state": "available", "usage_reported": True, "left_percent": 80, "resets_at": None, "as_of": "2026-12-15T10:00:00.000Z",
+        "windows": [{"window": "5h", "left_percent": 95, "resets_at": None}, {"window": "week", "left_percent": 80, "resets_at": None}]}
+    assert capacity["implementers"]["hermes"] == {"state": "missing", "usage_reported": False, "left_percent": None,
+                                                  "resets_at": None, "windows": [], "as_of": None}
     assert "codex-work" not in json.dumps(capacity)  # no client learns which accounts exist
     assert door.handle("GET", "/v1/capacity", "", b"")[0] == 401
 
