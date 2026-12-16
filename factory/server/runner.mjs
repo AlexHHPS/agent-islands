@@ -13,7 +13,7 @@ const NO_CHANGES='No changes: the result is the agent\'s report.';
 class JobFailure extends Error{}
 const CANCELLED='The job was cancelled on request.';
 // Every agent is asked for a report a person can read; the factory collects it with the job's results.
-const REPORT_NOTE=`\n\nWhen you finish, write a short report for the product owner in ${REPORT_DIR}/REPORT.md: what changed or what you found, how to try it and any open question. A task that only asks you to check, validate or answer something needs no change to the project: then the report and your closing reply are the result. Put any screenshots you took beside it (png or jpg). That folder is collected with the results of this job and is not committed.`;
+const REPORT_NOTE=`\n\nWhen you finish, write a short report for the product owner in ${REPORT_DIR}/REPORT.md: what changed or what you found, how to try it and any open question. A task that only asks you to check, validate or answer something needs no change to the project: then the report and your closing reply are the result. When the result is something a person can see and you can run it, run it and put screenshots of it working beside the report (png or jpg, at most six); if you could not run it, say so in the report. That folder is collected with the results of this job and is not committed.`;
 const realPath=path=>existsSync(path)?realpathSync(path):path;
 
 /** Drives one job at a time through preparing → implementing → validating → ready_for_review. */

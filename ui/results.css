@@ -3,3 +3,8 @@
 #results-status{padding:var(--space-3);font-size:var(--text-sm);border:1px solid var(--border);border-radius:var(--radius-sm);margin-top:var(--space-3)}
 .result-summary{font:inherit;font-size:var(--text-sm);line-height:var(--leading-body);white-space:pre-wrap;overflow-wrap:anywhere;max-height:22rem;overflow:auto;margin-block:var(--space-3);padding:var(--space-3);background:var(--secondary);border-radius:var(--radius-sm)}
 #results-count:empty{display:none}
+#results-dialog h4{font-size:var(--text-sm);font-weight:600;margin-top:var(--space-3)}
+.result-shots{display:flex;flex-wrap:wrap;gap:var(--space-3);margin-block:var(--space-3)}
+.result-shot{padding:0;border:1px solid var(--border);border-radius:var(--radius-sm);overflow:hidden;background:var(--secondary);cursor:zoom-in}
+.result-shot img{display:block;max-width:100%;max-height:14rem}
+.result-shot.large{cursor:zoom-out;flex-basis:100%}.result-shot.large img{max-height:none;width:100%}
