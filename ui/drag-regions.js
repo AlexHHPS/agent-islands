@@ -23,12 +23,16 @@
   }
   // Never drag from where the traffic lights sit (centred in the 52px strip by the app), whatever the layout puts under them.
   exclude.push([0,0,84,52]);
+  // An open dialog sits above every strip: a press on it is for the dialog, never a window drag.
+  for(const dialog of document.querySelectorAll('dialog[open]')){const b=dialog.getBoundingClientRect();if(b.width>0&&b.height>0)exclude.push(box(b))}
   const payload=JSON.stringify([regions,exclude]);if(payload===last)return;last=payload;
   bridge.postMessage({action:'dragRegions',regions,exclude});
  }
  function schedule(){if(!queued){queued=true;requestAnimationFrame(report)}}
  window.updateDragRegions=schedule;
  addEventListener('resize',schedule);
+ for(const method of ['show','showModal','close']){const original=HTMLDialogElement.prototype[method];HTMLDialogElement.prototype[method]=function(...args){const result=original.apply(this,args);schedule();return result}}
+ document.addEventListener('close',schedule,true);document.addEventListener('cancel',()=>setTimeout(schedule),true);
  // Shell-level changes only: terminal output mutates deep nodes many times a second and must not trigger layout reads.
  const shell=new MutationObserver(schedule);
  const watch=()=>{for(const node of [document.documentElement,document.body,document.querySelector('[data-slot=app-shell]')].filter(Boolean))shell.observe(node,{attributes:true,childList:true});schedule()};

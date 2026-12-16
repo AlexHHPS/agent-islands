@@ -158,7 +158,7 @@ await page.evaluate(request=>receiveNative({event:'savedSessions',data:{...reque
 assert((await page.locator('#saved-session-status').textContent()).includes('Buscando'),'Ignore late responses');
 await page.evaluate(({newer,savedId})=>receiveNative({event:'savedSessions',data:{...newer,sessions:[{id:savedId,title:'Otra carpeta',projectPath:'/tmp/other',updatedAt:Date.now()/1000,inUse:false}]}}),{newer,savedId});
 await page.locator('#session-search').fill('');
-assert((await page.locator('#session-folder').textContent()).includes('/tmp/other'));
+assert.equal(await page.locator('#launch-project-path').textContent(),'/tmp/other','the folder field shows where the chosen conversation lives');assert.equal(await page.locator('#project-search').inputValue(),'other');
 await page.locator('#launch-submit').click();
 await page.evaluate(()=>receiveNative({event:'launchResult',data:{success:true,id:'codex-1'}}));
 assert(!(await page.locator('#launch-dialog').isVisible()));

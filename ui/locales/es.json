@@ -1401,5 +1401,10 @@
   "Los trabajos que delegues aparecerán aquí mientras se hacen.": "Los trabajos que delegues aparecerán aquí mientras se hacen.",
   "Nada en marcha": "Nada en marcha",
   "Nada por decidir": "Nada por decidir",
-  "Por decidir": "Por decidir"
+  "Por decidir": "Por decidir",
+  "Quitar de aquí": "Quitar de aquí",
+  "Agentes": "Agentes",
+  "Los resúmenes con IA no están configurados.": "Los resúmenes con IA no están configurados.",
+  "Falta la clave del servidor de IA.": "Falta la clave del servidor de IA.",
+  "No instalados: {0}.": "No instalados: {0}."
 }

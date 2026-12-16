@@ -51,17 +51,8 @@ try{
  assert.equal(await page.evaluate(()=>I18n.language),'en');
  await page.locator('#help-dialog .close-dialog').click();
  assert.equal(await page.locator('#app').getAttribute('aria-hidden'),null,'Closing settings restores the application accessibility tree');
- // Rebuilt settings fields retain typed values and the working request identity.
- await page.evaluate(()=>openOperations('ai'));
- await page.locator('[data-ai-source=custom]').click();
- await page.locator('#ai-endpoint').fill('https://summary.example.test/v1/chat/completions');
- await page.locator('#ai-model').fill('my-local-model');
  await page.evaluate(()=>I18n.setLanguage('es'));
- assert.equal(await page.locator('#ai-model').inputValue(),'my-local-model');
- assert.equal(await page.locator('#ai-endpoint').inputValue(),'https://summary.example.test/v1/chat/completions');
- assert((await page.locator('#operations-body h3').textContent()).includes('IA de Pulso y checkpoints'));
  assert.equal(await page.evaluate(()=>I18n.count('selected.count',1)),'1 proyecto seleccionado');
- await page.locator('#operations-close').click();
  await page.evaluate(()=>editWorkspace());await page.locator('#workspace-name').fill('Guardar - workspace personal');
  await page.locator('#workspace-projects input').check();await page.evaluate(()=>I18n.setLanguage('en'));
  assert.equal(await page.locator('#workspace-name').inputValue(),'Guardar - workspace personal');
@@ -73,11 +64,10 @@ try{
  await page.reload();assert.equal(await page.locator('html').getAttribute('lang'),'en','Language persists across reloads');
  await context.close();
  // Every major preview surface, including failure/empty states, has complete English coverage.
- for(const screen of ['','conversation','resume','search','brief','workspace','browser','operations']){
+ for(const screen of ['','conversation','resume','search','brief','workspace','browser']){
   for(const state of ['',...(screen==='browser'||screen==='resume'?['empty','loading','error']:[])]){
    const page=await browser.newPage();const pageErrors=[];page.on('pageerror',e=>pageErrors.push(e.message));
    await page.goto(base+'?preview=1&lang=en'+(screen?'&screen='+screen:'')+(state?'&state='+state:''));
-   if(screen==='operations')for(const tab of ['profiles','environments','health','ai'])await page.locator('[data-operations-tab='+tab+']').click();
    assert.deepEqual(pageErrors,[],screen+'/'+state);
    assert.deepEqual(await page.evaluate(()=>I18n.missingKeys),[],screen+'/'+state);
    assert.equal(await page.locator('html').getAttribute('lang'),'en');

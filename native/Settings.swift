@@ -6,7 +6,7 @@ let isAppSource = "document.documentElement.classList.add('is-app');"
 /// Events the settings page receives. Terminal traffic stays in the main window.
 let settingsEvents: Set<String> = ["snapshot", "appearance", "navigationLayout", "interfaceStyle", "accentColor", "settingsState", "settingsSection", "error"]
 /// Actions the settings page may send. Everything else is ignored.
-let settingsActions: Set<String> = ["ready", "language", "notifications", "voice", "appearance", "openOperations", "dragRegions", "activityChannel", "navigationLayout", "interfaceStyle", "accentColor"]
+let settingsActions: Set<String> = ["ready", "language", "notifications", "voice", "appearance", "dragRegions", "activityChannel", "navigationLayout", "interfaceStyle", "accentColor"]
 let settingsSections: Set<String> = ["general", "alerts", "integrations", "ai", "help", "about"]
 let appearanceModes: Set<String> = ["system", "light", "dark"]
 /// Where the main window puts its navigation: a toolbar above the content, or vertical tabs on one side.
@@ -169,10 +169,6 @@ extension AppDelegate {
         case "appearance":
             guard let mode = b["mode"] as? String, appearanceModes.contains(mode) else { return }
             applyAppearance(mode); emitAppearance()
-        case "openOperations":
-            let tab = ["ai", "profiles", "qa", "environments", "health"].contains(b["tab"] as? String ?? "") ? b["tab"] as! String : "ai"
-            showWindow()
-            web.evaluateJavaScript("window.openOperations&&openOperations(\(jsonString(tab)))", completionHandler: nil)
         case "dragRegions": if let page = settingsWeb { storeDragRegions(b, for: page) }
         default: break
         }

@@ -1401,5 +1401,10 @@
   "Los trabajos que delegues aparecerán aquí mientras se hacen.": "The jobs you delegate appear here while they are being done.",
   "Nada en marcha": "Nothing in progress",
   "Nada por decidir": "Nothing to decide",
-  "Por decidir": "To decide"
+  "Por decidir": "To decide",
+  "Quitar de aquí": "Remove from here",
+  "Agentes": "Agents",
+  "Los resúmenes con IA no están configurados.": "AI summaries are not set up.",
+  "Falta la clave del servidor de IA.": "The AI server key is missing.",
+  "No instalados: {0}.": "Not installed: {0}."
 }

@@ -5,7 +5,7 @@ const native=!!window.webkit?.messageHandlers?.native;
 const query=new URLSearchParams(location.search);
 const $=s=>document.querySelector(s);
 const send=(action,data={})=>{if(native)window.webkit.messageHandlers.native.postMessage({action,...data})};
-const sections=['general','alerts','integrations','ai','help','about'];
+const sections=['general','alerts','integrations','about'];
 // icon() comes from icons.js, shared with the main window.
 const escape=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // Defaults mirror native/Activity.swift; the snapshot replaces them with the stored choice.
@@ -17,9 +17,9 @@ try{const saved=localStorage.getItem('islands.accent');if(saved)state.accent=sav
 document.documentElement.dataset.accent=state.accent;
 if(!native&&query.has('preview'))state={binaries:{codex:'/opt/homebrew/bin/codex',claude:'/Users/you/.local/bin/claude',docker:'/usr/local/bin/docker'},profiles:[{id:'codex',harness:'codex'},{id:'claude',harness:'claude'},{id:'claude-personal',harness:'claude'}],accent:'green',style:'classic',notifications:true,voice:false,appearance:'system',navigation:'top',aiSource:'localhost · llama3.1',version:'0.19.0',activity:activityDefaults()};
 
-function sectionLabel(id){return {general:t('General'),alerts:t('Avisos'),integrations:t('Integraciones'),ai:t('Inteligencia'),help:t('Ayuda'),about:t('Acerca de')}[id]}
+function sectionLabel(id){return {general:t('General'),alerts:t('Avisos'),integrations:t('Agentes'),about:t('Acerca de')}[id]}
 function renderNav(){
- const icons={general:'settings',alerts:'bell',integrations:'plug',ai:'spark',help:'help',about:'info'};
+ const icons={general:'settings',alerts:'bell',integrations:'plug',about:'info'};
  $('#settings-nav').innerHTML=`<div class="side-title">${escape(t('Ajustes'))}</div>`+sections.map(id=>`<button type="button" class="side-item" data-section="${id}"${id===current?' aria-current="page"':''}>${icon(icons[id])}<span>${escape(sectionLabel(id))}</span></button>`).join('');
  for(const b of document.querySelectorAll('.side-item'))b.onclick=()=>showSection(b.dataset.section);
 }
@@ -52,38 +52,19 @@ function renderAlerts(){
  <div class="group">${states.map(([id,label,note])=>row(label,chips(id,label),note).replace('class="row"',`class="row state-row state-${id}"`)).join('')}</div>
  <p class="group-note">${escape(t('La tarjeta del agente se resalta siempre en la app. El Dock muestra cuántos agentes te esperan.'))}</p>`;
 }
-function renderAI(){
- const configured=!!state.aiSource;
- return `<div class="group">${
-  row(t('Resúmenes con IA'),`<span class="value${configured?'':' muted'}">${escape(configured?state.aiSource:t('Sin configurar'))}</span>${action('open-ai',t('Configurar…'),true)}`,t('Opcional. Genera checkpoints y resúmenes con un modelo que elijas.'))
- }</div>
- <h2 class="group-title">${escape(t('Cuentas y entornos'))}</h2>
- <div class="group">${
-  row(t('Perfiles de Codex y Claude Code'),action('open-profiles',t('Gestionar…'),true))
- }${row(t('QA y entornos desplegados'),action('open-qa',t('Abrir…'),true))}</div>
- <p class="footnote">${escape(t('Estas opciones se abren en la ventana principal.'))}</p>`;
-}
-function renderHelp(){
- const items=[
-  [t('Conexiones reales'),t('Los agentes que abres aquí tienen una terminal interactiva completa. Los detectados fuera de la app se muestran en observación. No se toma el control de sus terminales.')],
-  [t('Plan y goal'),t('Claude señala Plan automáticamente al usar EnterPlanMode y ExitPlanMode. Los tres botones son etiquetas visuales: no cambian los permisos ni crean un goal. Otros harnesses pueden emitir eventos de modo. Un goal se inicia desde su terminal.')],
-  [t('Docker y servicios'),t('El puerto consulta tu contexto Docker activo. Muestra contenedores, estado, puertos y logs. Permite arrancar, parar y reiniciar cada contenedor. Abrir un puerto usa localhost; algunos servicios no hablan HTTP.')],
-  [t('Voz y privacidad'),t('El micrófono solo escucha al pulsarlo. Revisa el dictado antes de enviarlo. Usa reconocimiento local cuando macOS lo permite; en otros casos el sistema puede usar sus servicios. La voz y los avisos son opcionales.')],
-  [t('Esta primera versión'),t('El editor permite explorar, editar y guardar texto. Todavía no incluye LSP, depuración, búsqueda de contenido ni gestión visual de diffs. Las sesiones se cierran al salir; el harness conserva su propio historial.')]];
- return `<div class="group">${items.map(([title,body],i)=>`<details class="disclosure"${i===0?' open':''}><summary>${icon('arrow')}<span>${escape(title)}</span></summary><p>${escape(body)}</p></details>`).join('')}</div>`;
-}
 // Agents found in your PATH, with their official marks. Codex and Claude Code report live states through
 // hooks that each terminal receives when it opens; the others run as plain terminals.
 const agentCatalog=[['codex','Codex',true],['claude','Claude Code',true],['gemini','Gemini CLI',false],['opencode','OpenCode',false],['goose','Goose',false],['hermes','Hermes Agent',false],['aider','Aider',false]];
 function renderIntegrations(){
  const agentRow=([id,name,live])=>{
-  const path=state.binaries?.[id],profiles=(state.profiles||[]).filter(p=>p.harness===id).length;
+  const path=state.binaries?.[id];
   const note=path?path:t('No encontrado en el PATH');
   const status=path?(live?t('Estados en vivo'):t('Solo terminal')):t('No instalado');
-  return `<div class="row integration-row${path?'':' is-missing'}"><span class="integration-logo">${harnessLogo(id)}</span><div class="row-label"><span>${escape(name)}</span><small class="${path?'is-path':''}" title="${escape(note)}">${escape(note)}</small></div><div class="row-control"><span class="status-pill${path&&live?' is-live':''}">${escape(status)}</span>${path&&profiles?`<button type="button" class="push small" data-open-profiles>${escape(profiles===1?t('1 perfil'):t('{0} perfiles',profiles))}</button>`:''}</div></div>`;
+  return `<div class="row integration-row${path?'':' is-missing'}"><span class="integration-logo">${harnessLogo(id)}</span><div class="row-label"><span>${escape(name)}</span><small class="${path?'is-path':''}" title="${escape(note)}">${escape(note)}</small></div><div class="row-control"><span class="status-pill${path&&live?' is-live':''}">${escape(status)}</span></div></div>`;
  };
  const docker=state.binaries?.docker;
- return `<div class="group">${agentCatalog.map(agentRow).join('')}</div>
+ const found=agentCatalog.filter(([id])=>state.binaries?.[id]),absent=agentCatalog.filter(([id])=>!state.binaries?.[id]).map(([,name])=>name);
+ return `${found.length?`<div class="group">${found.map(agentRow).join('')}</div>`:''}${absent.length?`<p class="group-note">${escape(t('No instalados: {0}.',absent.join(', ')))}</p>`:''}
  <p class="group-note">${escape(t('Agent Islands busca los agentes en tu PATH. Codex y Claude Code reciben los hooks de estado al abrir cada terminal; no hay que instalar nada.'))}</p>
  <h2 class="group-title">${escape(t('Servicios'))}</h2>
  <div class="group"><div class="row integration-row${docker?'':' is-missing'}"><span class="integration-logo">${harnessLogo('docker')}</span><div class="row-label"><span>Docker</span><small>${escape(docker||t('No encontrado en el PATH'))}</small></div><div class="row-control"><span class="status-pill${docker?' is-live':''}">${escape(docker?t('Puerto Docker activo'):t('No instalado'))}</span></div></div></div>`;
@@ -100,7 +81,7 @@ function render(){
  const open=[...document.querySelectorAll('#settings-body details')].map(d=>d.open);
  document.title=t('Ajustes');renderNav();
  $('#settings-title').textContent=sectionLabel(current);
- $('#settings-body').innerHTML=({general:renderGeneral,alerts:renderAlerts,integrations:renderIntegrations,ai:renderAI,help:renderHelp,about:renderAbout})[current]();
+ $('#settings-body').innerHTML=({general:renderGeneral,alerts:renderAlerts,integrations:renderIntegrations,about:renderAbout})[current]();
  const language=$('#set-language');if(language){language.value=I18n.language;language.onchange=e=>I18n.setLanguage(e.target.value)}
  const flip=(id,key,act)=>{const b=$('#'+id);if(b)b.onclick=()=>{if(native)send(act);else{state[key]=!state[key];render()}}};
  flip('set-notifications','notifications','notifications');flip('set-voice','voice','voice');
@@ -111,10 +92,8 @@ function render(){
  // Scoped to the control: <html data-style> also matches [data-style] and would answer the bubbled click with the old value.
  for(const b of document.querySelectorAll('.swatches [data-accent]'))b.onclick=()=>{state.accent=b.dataset.accent;applyAccent();send('accentColor',{accent:state.accent});render()};
  for(const b of document.querySelectorAll('.seg [data-style]'))b.onclick=()=>{state.style=b.dataset.style;send('interfaceStyle',{style:state.style});render()};
- for(const b of document.querySelectorAll('[data-open-profiles]'))b.onclick=()=>send('openOperations',{tab:'profiles'});
  for(const b of document.querySelectorAll('.seg [data-navigation]'))b.onclick=()=>{state.navigation=b.dataset.navigation;send('navigationLayout',{layout:state.navigation});render()};
  for(const b of document.querySelectorAll('.seg [data-appearance]'))b.onclick=()=>{state.appearance=b.dataset.appearance;applyMode();send('appearance',{mode:state.appearance});render()};
- for(const [id,tab] of [['open-ai','ai'],['open-profiles','profiles'],['open-qa','qa']]){const b=$('#'+id);if(b)b.onclick=()=>send('openOperations',{tab})}
  [...document.querySelectorAll('#settings-body details')].forEach((d,i)=>{if(i in open)d.open=open[i]});
  if(focused){try{document.querySelector(focused)?.focus({preventScroll:true})}catch{}}
  for(const group of document.querySelectorAll('.seg, .swatches'))group.onkeydown=e=>{

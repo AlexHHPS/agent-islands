@@ -22,16 +22,32 @@ function resultState(job){
 }
 function resultMeta(job){return [results.projects.find(p=>p.id===job.project_id)?.name||job.project_id,harnessName(job.implementer==='claude-code'?'claude':job.implementer),new Date(job.updated_at).toLocaleString(I18n.locale,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})].join(' · ')}
 // What the agent left beside its reply: a written report when it differs from the summary, and its screenshots.
-function resultEvidence(job,summary){
- const evidence=resultsEvidence.get(job.id);if(!evidence)return '';
- const report=evidence.report.trim()&&evidence.report.trim()!==summary?ht`<h4>Informe</h4><pre class="result-summary">${esc(evidence.report.trim())}</pre>`:'';
- const shots=evidence.images.length?ht`<h4>Capturas</h4><div class="result-shots">${evidence.images.map(i=>ht`<button type="button" class="result-shot ${resultsLarge.has(job.id+'/'+i.name)?'large':''}" data-result-shot="${esc(job.id+'/'+i.name)}" title="Ampliar o reducir la captura"><img src="${esc(i.data)}" alt="${esc(i.name)}"></button>`).join('')}</div>`:'';
- return report+shots;
+// A report is written as light markdown: headings, lists, emphasis and code are shown as such, everything else as text.
+function resultMarkdown(text){
+ const inline=s=>esc(s).replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>');
+ const out=[];let list=null,code=null,para=[];
+ const flush=()=>{if(para.length){out.push('<p>'+para.join(' ')+'</p>');para=[]}if(list){out.push('<ul>'+list.join('')+'</ul>');list=null}};
+ for(const line of text.split('\n')){
+  if(/^\s*```/.test(line)){if(code){out.push('<pre>'+esc(code.join('\n'))+'</pre>');code=null}else{flush();code=[]}continue}
+  if(code){code.push(line);continue}
+  const heading=/^#{1,4}\s+(.*)$/.exec(line),item=/^\s*[-*]\s+(.*)$/.exec(line);
+  if(heading){flush();out.push('<h5>'+inline(heading[1])+'</h5>')}
+  else if(item){if(para.length){out.push('<p>'+para.join(' ')+'</p>');para=[]}(list=list||[]).push('<li>'+inline(item[1])+'</li>')}
+  else if(!line.trim())flush();
+  else{if(list)flush();para.push(inline(line))}
+ }
+ if(code)out.push('<pre>'+esc(code.join('\n'))+'</pre>');flush();return out.join('');
+}
+// One text per job: the report the agent wrote when there is one, otherwise its closing summary. Screenshots follow.
+function resultBody(job){
+ const summary=resultsSummaries.get(job.id),evidence=resultsEvidence.get(job.id),text=evidence?.report.trim()||summary;
+ const shots=evidence?.images.length?ht`<div class="result-shots">${evidence.images.map(i=>ht`<button type="button" class="result-shot ${resultsLarge.has(job.id+'/'+i.name)?'large':''}" data-result-shot="${esc(job.id+'/'+i.name)}" title="Ampliar o reducir la captura"><img src="${esc(i.data)}" alt="${esc(i.name)}"></button>`).join('')}</div>`:'';
+ return ht`<div class="result-summary">${text===undefined?ht`<p>${esc(I18n.t('Cargando el resumen…'))}</p>`:text?resultMarkdown(text):ht`<p>${esc(I18n.t('Este trabajo no dejó resumen.'))}</p>`}</div>`+shots;
 }
 function resultTone(job){return job.review?'done':job.state==='failed'?'failed':job.state==='ready_for_review'?'waiting':RESULTS_ACTIVE.includes(job.state)?'running':'done'}
 function resultRow(job,decide){
- const summary=resultsSummaries.get(job.id),busy=resultsBusy.has(job.id);
- return ht`<details class="result-row" data-result="${esc(job.id)}" data-tone="${resultTone(job)}" ${resultsOpen.has(job.id)?'open':''}><summary><span class="result-dot"></span><span class="result-title"><strong>${esc(job.title)}</strong><small>${esc(job.id)} · ${esc(resultMeta(job))}</small></span><span class="result-state">${esc(resultState(job))}</span></summary><div class="result-detail">${job.reason&&job.state!=='ready_for_review'?ht`<p class="result-reason">${esc(job.reason)}</p>`:''}<pre class="result-summary">${esc(summary===undefined?I18n.t('Cargando el resumen…'):summary||I18n.t('Este trabajo no dejó resumen.'))}</pre>${resultEvidence(job,summary)}${decide?ht`<div class="result-decision"><p class="operation-meta">${job.changed?I18n.t('Aceptar une el resultado a la rama del proyecto en este Mac. No publica nada.'):I18n.t('Este trabajo no cambió el proyecto: el resultado es su informe.')}</p><div class="operations-actions"><button data-result-dismiss="${esc(job.id)}" ${busy?'disabled':''}>Descartar</button><button class="primary" data-result-accept="${esc(job.id)}" ${busy?'disabled':''}>${job.changed?I18n.t('Aceptar y fusionar'):I18n.t('Aceptar')}</button></div></div>`:''}</div></details>`;
+ const busy=resultsBusy.has(job.id);
+ return ht`<details class="result-row" data-result="${esc(job.id)}" data-tone="${resultTone(job)}" ${resultsOpen.has(job.id)?'open':''}><summary><span class="result-dot"></span><span class="result-title"><strong>${esc(job.title)}</strong><small>${esc(job.id)} · ${esc(resultMeta(job))}</small></span><span class="result-state">${esc(resultState(job))}</span></summary><div class="result-detail">${job.reason&&job.state!=='ready_for_review'?ht`<p class="result-reason">${esc(job.reason)}</p>`:''}${resultBody(job)}${decide?ht`<div class="result-decision"><p class="operation-meta">${job.changed?I18n.t('Aceptar une el resultado a la rama del proyecto en este Mac. No publica nada.'):I18n.t('Este trabajo no cambió el proyecto: el resultado es su informe.')}</p><div class="operations-actions"><button data-result-dismiss="${esc(job.id)}" ${busy?'disabled':''}>Descartar</button><button class="primary" data-result-accept="${esc(job.id)}" ${busy?'disabled':''}>${job.changed?I18n.t('Aceptar y fusionar'):I18n.t('Aceptar')}</button></div></div>`:''}</div></details>`;
 }
 function resultsEmpty(title,text){return ht`<div class="results-empty"><h3>${esc(title)}</h3><p>${esc(text)}</p></div>`}
 function renderResults(){
