@@ -503,3 +503,14 @@ body.search-dialog-open #app{visibility:hidden}
 @media(prefers-reduced-motion:reduce) {
   #launch-submit.is-loading .icon {animation:none}
 }
+/* Launch dialog: plain fields, one line per choice. */
+#launch-dialog select#launch-harness,#launch-dialog select#launch-profile{appearance:none;-webkit-appearance:none;width:100%;height:40px;padding:0 var(--space-8) 0 var(--space-3);border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--background) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right var(--space-3) center;font-size:var(--text-sm);color:var(--foreground);box-shadow:none}
+#launch-dialog .select-shell{display:flex;align-items:center;gap:var(--space-2)}
+#launch-dialog .select-shell input{height:40px;border-radius:var(--radius-sm);padding:0 var(--space-8) 0 var(--space-3);flex:1;min-width:0}
+#launch-dialog .select-shell .select-chevron{right:calc(44px + var(--space-2) + var(--space-3))}
+#launch-dialog #launch-add-project{flex:none;width:44px;height:40px;border:1px solid var(--border);border-radius:var(--radius-sm)}
+#launch-dialog .launch-note{margin-top:var(--space-1);overflow-wrap:anywhere}
+#launch-dialog #launch-permissions{margin-top:var(--space-3)}
+#launch-dialog #launch-permissions .permission-choice{display:flex;align-items:flex-start;justify-content:flex-start;gap:var(--space-3);min-width:0;padding:var(--space-3);border:1px solid var(--border);border-radius:var(--radius-sm);background:transparent;cursor:pointer}
+#launch-dialog #launch-permissions .permission-choice>span:first-of-type{flex:1}
+#launch-dialog #launch-permissions.bypass-selected .permission-choice{background:var(--color-feedback-warning-bg);border-color:var(--signal-waiting)}

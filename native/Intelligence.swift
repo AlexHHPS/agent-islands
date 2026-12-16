@@ -21,7 +21,7 @@ extension AppDelegate {
     func requestIntelligence(_ body: [String: Any]) {
         let requestID = body["requestId"] as? Int ?? 0
         guard aiTask == nil else { emit("intelligenceResult", ["requestId": requestID, "error": L("Ya hay un análisis en curso.")]); return }
-        guard let aiConfig = aiConfiguration() else { emit("intelligenceResult", ["requestId": requestID, "error": L("Configura los resúmenes opcionales en QA y perfiles → IA.")]); return }
+        guard let aiConfig = aiConfiguration() else { emit("intelligenceResult", ["requestId": requestID, "error": L("Los resúmenes con IA no están configurados.")]); return }
         if aiConfig.requiresAPIKey && aiCredential == nil {
             aiCredentialRequest = body
             guard !aiCredentialLoading else { return }
@@ -34,7 +34,7 @@ extension AppDelegate {
                     guard self.aiConfiguration()?.endpoint == endpoint else { return }
                     let pending = self.aiCredentialRequest; self.aiCredentialRequest = nil
                     guard let secret, !secret.isEmpty else {
-                        if let pending { self.emit("intelligenceResult", ["requestId": pending["requestId"] as? Int ?? 0, "error": L("Guarda la clave del servidor en QA y perfiles → IA.")]) }
+                        if let pending { self.emit("intelligenceResult", ["requestId": pending["requestId"] as? Int ?? 0, "error": L("Falta la clave del servidor de IA.")]) }
                         return
                     }
                     self.aiCredential = secret

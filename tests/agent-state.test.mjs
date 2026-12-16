@@ -10,6 +10,10 @@ const base={id:'goal',projectId:'p',harness:'codex',name:'Objetivo del portal',m
 for(const [raw,status,attention] of [['stalled','blocked',true],['in_progress','active',false],['achieved','complete',false],['in-progress','active',false],[' IN PROGRESS ','active',false],['completed','complete',false],['paused','paused',false],['budget_limited','budget_limited',true],['usage_limited','usage_limited',true],['future_state','unknown',false]]){
  const a={...base,goalStatus:raw};assert.equal(model.normalizedGoalStatus(raw),status);assert.equal(model.agentControl(a).needsAttention,attention,raw);
 }
+const observed={...base,managed:false,state:'observed',goalStatus:'blocked'};
+assert.equal(model.agentControl({...observed,goalUpdatedAt:Date.now()}).needsAttention,true);
+assert.equal(model.agentControl({...observed,goalUpdatedAt:Date.now()-13*60*60*1000}).needsAttention,false,'a record nobody touched for half a day no longer asks for anything');
+assert.equal(model.agentControl({...observed,goalUpdatedAt:Date.now()-13*60*60*1000}).goal,null);
 assert.equal(model.agentControl({...base,state:'error',goalStatus:'achieved'}).effective,'complete');
 assert.equal(model.agentControl({...base,state:'error',goalStatus:'in_progress'}).needsAttention,false);
 assert.equal(model.agentControl({...base,state:'waiting',stateAt:101,interactionKind:'question',goalStatus:'in_progress'}).effective,'waiting','Fresh session decisions remain independent of active goals');

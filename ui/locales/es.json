@@ -1393,5 +1393,18 @@
   "Proyecto añadido: {0}.": "Proyecto añadido: {0}.",
   "Proyecto quitado. Su carpeta y sus ramas siguen como estaban.": "Proyecto quitado. Su carpeta y sus ramas siguen como estaban.",
   "Ese proyecto no existe.": "Ese proyecto no existe.",
-  "Elegir carpeta": "Elegir carpeta"
+  "Elegir carpeta": "Elegir carpeta",
+  "Aquí quedan los trabajos terminados y lo que decidiste sobre cada uno.": "Aquí quedan los trabajos terminados y lo que decidiste sobre cada uno.",
+  "Cuando un trabajo termine, su resultado aparecerá aquí para que lo aceptes o lo descartes.": "Cuando un trabajo termine, su resultado aparecerá aquí para que lo aceptes o lo descartes.",
+  "Historial": "Historial",
+  "Los repositorios de este Mac en los que la fábrica puede trabajar.": "Los repositorios de este Mac en los que la fábrica puede trabajar.",
+  "Los trabajos que delegues aparecerán aquí mientras se hacen.": "Los trabajos que delegues aparecerán aquí mientras se hacen.",
+  "Nada en marcha": "Nada en marcha",
+  "Nada por decidir": "Nada por decidir",
+  "Por decidir": "Por decidir",
+  "Quitar de aquí": "Quitar de aquí",
+  "Agentes": "Agentes",
+  "Los resúmenes con IA no están configurados.": "Los resúmenes con IA no están configurados.",
+  "Falta la clave del servidor de IA.": "Falta la clave del servidor de IA.",
+  "No instalados: {0}.": "No instalados: {0}."
 }
