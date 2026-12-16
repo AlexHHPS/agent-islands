@@ -16,12 +16,16 @@ try{
  assert((await page.locator('#results-body').textContent()).includes('Consultando la fábrica'));
  await answer(await last('list'),{result:{jobs,projects:[{id:'portal',name:'Portal'}]}});
  assert.equal(await page.locator('#results-count').textContent(),'2','the count is the jobs that wait for a decision');
- const text=await page.locator('#results-body').textContent();
- assert(text.indexOf('Esperan tu decisión')<text.indexOf('En marcha')&&text.indexOf('En marcha')<text.indexOf('Recientes'));
- assert(text.includes('Portal')&&text.includes('The project tests failed.'));
+ const tab=async id=>{await page.locator(`[data-results-tab="${id}"]`).click();return page.locator('#results-body').textContent()};
+ assert.equal(await page.locator('[data-results-tab="waiting"]').getAttribute('aria-selected'),'true','the window opens on what waits for a decision');
+ assert((await page.locator('#results-tabs').textContent()).includes('Por decidir2'));
+ const waitingText=await page.locator('#results-body').textContent();assert(waitingText.includes('Recover an account')&&waitingText.includes('Portal')&&!waitingText.includes('Job JOB-4'));
+ assert((await tab('running')).includes('Job JOB-4'));
+ assert((await tab('history')).includes('The project tests failed.'));assert(await page.locator('[data-result="JOB-1"] .result-summary').isHidden(),'a finished job stays folded');
+ assert((await tab('waiting')).includes('Check the sign-in'));
  assert.equal(await page.locator('[data-result-accept]').count(),2,'only jobs that wait for a decision can be decided');
  assert.equal(await page.locator('[data-result-accept="JOB-3"]').textContent(),'Aceptar y fusionar');assert.equal(await page.locator('[data-result-accept="JOB-2"]').textContent(),'Aceptar');
- const summary=await (await page.waitForFunction(()=>messages.find(m=>m.action==='factory'&&m.method==='summary'&&m.job==='JOB-3'))).jsonValue();assert(await page.locator('[data-result="JOB-1"] .result-summary').isHidden(),'a decided job stays folded');await answer(summary,{result:{text:'People can recover their account.\n'}});
+ const summary=await (await page.waitForFunction(()=>messages.find(m=>m.action==='factory'&&m.method==='summary'&&m.job==='JOB-3'))).jsonValue();await answer(summary,{result:{text:'People can recover their account.\n'}});
  assert.equal(await page.locator('[data-result="JOB-3"] .result-summary').textContent(),'People can recover their account.');
  const evidence=await (await page.waitForFunction(()=>messages.find(m=>m.action==='factory'&&m.method==='evidence'&&m.job==='JOB-3'))).jsonValue();
  const pixel='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
@@ -37,10 +41,11 @@ try{
  assert.equal(await page.locator('#results-status').textContent(),'Aceptado y fusionado en main.');
  await answer(await last('list'),{result:{jobs:jobs.map(j=>j.id==='JOB-3'?{...j,review:'accepted'}:j),projects:[{id:'portal',name:'Portal'}]}});
  assert.equal(await page.locator('#results-count').textContent(),'1');assert.equal(await page.locator('[data-result-accept]').count(),1);
- assert((await page.locator('[data-result="JOB-3"] summary').textContent()).includes('Aceptado'));
+ await tab('history');assert((await page.locator('[data-result="JOB-3"] summary').textContent()).includes('Aceptado'));await tab('waiting');
  await page.locator('[data-result-dismiss="JOB-2"]').click();assert.equal((await last('dismiss')).job,'JOB-2');
  // Projects: the owner picks a folder, names its test command and adds it; a project can be removed.
- assert((await page.locator('#results-projects').textContent()).includes('Portal · portal'));
+ assert(await page.locator('#results-projects').isHidden());await tab('projects');assert(await page.locator('#results-body').isHidden());
+ assert((await page.locator('#results-projects').textContent()).includes('Portalportal'));
  await page.locator('#project-pick').click();await answer(await last('pickFolder'),{result:{repo:'',name:''}});
  assert.equal(await page.locator('#project-form').count(),0,'closing the folder picker adds nothing');
  await page.locator('#project-pick').click();await answer(await last('pickFolder'),{result:{repo:'/work/shop',name:'shop'}});
@@ -55,5 +60,5 @@ try{
  await page.locator('[data-project-remove="shop"]').click();assert.equal((await last('removeProject')).project,'shop');
  await page.locator('#results-close').click();assert(!(await page.locator('#results-dialog').isVisible()));
  assert.deepEqual(errors,[]);
- console.log('PASS results inbox: grouped jobs, count, summary, report and screenshots on demand, accept and dismiss, refused merge, project added and removed');
+ console.log('PASS results inbox: tabs for waiting, running, history and projects, count, summary, report and screenshots on demand, accept and dismiss, refused merge, project added and removed');
 }finally{await browser.close()}

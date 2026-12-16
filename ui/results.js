@@ -1,10 +1,10 @@
 'use strict';
 // The results inbox: what the factory is working on, what waits for the owner's decision and what was decided.
 // Accepting merges a result into its project on this Mac; nothing is published from here.
-var results={jobs:[],projects:[]},resultsPending=new Map(),resultsSummaries=new Map(),resultsEvidence=new Map(),resultsLarge=new Set(),resultsOpen=new Set(),resultsBusy=new Set(),resultsLoaded=false,resultsAsked=0,resultsSeen=new Set();
+var results={jobs:[],projects:[]},resultsPending=new Map(),resultsSummaries=new Map(),resultsEvidence=new Map(),resultsLarge=new Set(),resultsOpen=new Set(),resultsBusy=new Set(),resultsLoaded=false,resultsAsked=0,resultsSeen=new Set(),resultsTab='waiting';
 const RESULTS_ACTIVE=['queued','preparing','implementing','validating','blocked'];
 const resultsDialog=document.createElement('dialog');resultsDialog.id='results-dialog';resultsDialog.dataset.slot='results';
-resultsDialog.innerHTML=ht`<div class="dialog-heading"><h2>Resultados</h2><button type="button" id="results-close" class="icon-button" aria-label="Cerrar resultados" title="Cerrar resultados">${icon('close')}</button></div><p id="results-status" role="status" hidden></p><div id="results-body"></div><div id="results-projects"></div>`;
+resultsDialog.innerHTML=ht`<div class="dialog-heading"><h2>Resultados</h2><button type="button" id="results-close" class="icon-button" aria-label="Cerrar resultados" title="Cerrar resultados">${icon('close')}</button></div><div id="results-tabs" role="tablist"></div><p id="results-status" role="status" hidden></p><div id="results-body"></div><div id="results-projects" hidden></div>`;
 document.body.append(resultsDialog);
 const resultsButton=document.createElement('button');resultsButton.id='open-results';resultsButton.type='button';resultsButton.innerHTML=ht`${icon('complete')}<span>Resultados</span><span class="nav-count" id="results-count"></span>`;I18n.attribute(resultsButton,'title',()=>I18n.t('Resultados'));resultsButton.onclick=()=>openResults();$('#sidebar-tools').append(resultsButton);
 $('#results-close').onclick=()=>resultsDialog.close();
@@ -28,11 +28,12 @@ function resultEvidence(job,summary){
  const shots=evidence.images.length?ht`<h4>Capturas</h4><div class="result-shots">${evidence.images.map(i=>ht`<button type="button" class="result-shot ${resultsLarge.has(job.id+'/'+i.name)?'large':''}" data-result-shot="${esc(job.id+'/'+i.name)}" title="Ampliar o reducir la captura"><img src="${esc(i.data)}" alt="${esc(i.name)}"></button>`).join('')}</div>`:'';
  return report+shots;
 }
+function resultTone(job){return job.review?'done':job.state==='failed'?'failed':job.state==='ready_for_review'?'waiting':RESULTS_ACTIVE.includes(job.state)?'running':'done'}
 function resultRow(job,decide){
  const summary=resultsSummaries.get(job.id),busy=resultsBusy.has(job.id);
- return ht`<details class="operation-run result-row" data-result="${esc(job.id)}" ${resultsOpen.has(job.id)?'open':''}><summary><span class="operation-result ${job.state==='failed'?'failed':''}">${esc(resultState(job))}</span><strong>${esc(job.title)}</strong><span>${esc(job.id)} · ${esc(resultMeta(job))}</span></summary>${job.reason&&job.state!=='ready_for_review'?ht`<p>${esc(job.reason)}</p>`:''}<pre class="result-summary">${esc(summary===undefined?I18n.t('Cargando el resumen…'):summary||I18n.t('Este trabajo no dejó resumen.'))}</pre>${resultEvidence(job,summary)}${decide?ht`<div class="operations-actions"><button class="primary" data-result-accept="${esc(job.id)}" ${busy?'disabled':''}>${job.changed?I18n.t('Aceptar y fusionar'):I18n.t('Aceptar')}</button><button data-result-dismiss="${esc(job.id)}" ${busy?'disabled':''}>Descartar</button></div><p class="operation-meta">${job.changed?I18n.t('Aceptar une el resultado a la rama del proyecto en este Mac. No publica nada.'):I18n.t('Este trabajo no cambió el proyecto: el resultado es su informe.')}</p>`:''}</details>`;
+ return ht`<details class="result-row" data-result="${esc(job.id)}" data-tone="${resultTone(job)}" ${resultsOpen.has(job.id)?'open':''}><summary><span class="result-dot"></span><span class="result-title"><strong>${esc(job.title)}</strong><small>${esc(job.id)} · ${esc(resultMeta(job))}</small></span><span class="result-state">${esc(resultState(job))}</span></summary><div class="result-detail">${job.reason&&job.state!=='ready_for_review'?ht`<p class="result-reason">${esc(job.reason)}</p>`:''}<pre class="result-summary">${esc(summary===undefined?I18n.t('Cargando el resumen…'):summary||I18n.t('Este trabajo no dejó resumen.'))}</pre>${resultEvidence(job,summary)}${decide?ht`<div class="result-decision"><p class="operation-meta">${job.changed?I18n.t('Aceptar une el resultado a la rama del proyecto en este Mac. No publica nada.'):I18n.t('Este trabajo no cambió el proyecto: el resultado es su informe.')}</p><div class="operations-actions"><button data-result-dismiss="${esc(job.id)}" ${busy?'disabled':''}>Descartar</button><button class="primary" data-result-accept="${esc(job.id)}" ${busy?'disabled':''}>${job.changed?I18n.t('Aceptar y fusionar'):I18n.t('Aceptar')}</button></div></div>`:''}</div></details>`;
 }
-function resultsSection(title,jobs,decide){return jobs.length?ht`<div class="operations-section-heading"><h3>${esc(title)}</h3></div>`+jobs.map(j=>resultRow(j,decide)).join(''):''}
+function resultsEmpty(title,text){return ht`<div class="results-empty"><h3>${esc(title)}</h3><p>${esc(text)}</p></div>`}
 function renderResults(){
  const waiting=resultsWaiting(),count=$('#results-count');count.textContent=waiting.length?String(waiting.length):'';
  I18n.attribute(resultsButton,'aria-label',()=>waiting.length?I18n.t('Resultados')+' · '+waiting.length:I18n.t('Resultados'));
@@ -40,8 +41,14 @@ function renderResults(){
  // A job that waits for a decision opens once with its summary; after that the owner's folding is kept.
  for(const job of waiting)if(!resultsSeen.has(job.id)){resultsSeen.add(job.id);resultsOpen.add(job.id)}
  const running=results.jobs.filter(j=>RESULTS_ACTIVE.includes(j.state)),rest=results.jobs.filter(j=>!waiting.includes(j)&&!running.includes(j)).slice(0,15);
- const html=results.jobs.length?resultsSection(I18n.t('Esperan tu decisión'),waiting,true)+resultsSection(I18n.t('En marcha'),running,false)+resultsSection(I18n.t('Recientes'),rest,false)
-  :ht`<div class="operations-empty"><h3>${esc(resultsLoaded?I18n.t('Aún no hay resultados'):I18n.t('Consultando la fábrica…'))}</h3><p>Los trabajos que delegues aparecerán aquí cuando empiecen y cuando terminen.</p></div>`;
+ const tabs=[['waiting',I18n.t('Por decidir'),waiting.length],['running',I18n.t('En marcha'),running.length],['history',I18n.t('Historial'),0],['projects',I18n.t('Proyectos'),0]];
+ const bar=tabs.map(([id,label,count])=>ht`<button type="button" role="tab" data-results-tab="${id}" aria-selected="${resultsTab===id}">${esc(label)}${count?ht`<span class="nav-count">${count}</span>`:''}</button>`).join(''),tabBar=$('#results-tabs');
+ if(tabBar.dataset.html!==bar){tabBar.dataset.html=bar;tabBar.innerHTML=bar;$$('[data-results-tab]').forEach(b=>b.onclick=()=>{resultsTab=b.dataset.resultsTab;renderResults()})}
+ $('#results-projects').hidden=resultsTab!=='projects';body.hidden=resultsTab==='projects';
+ const html=!resultsLoaded?resultsEmpty(I18n.t('Consultando la fábrica…'),'')
+  :resultsTab==='waiting'?(waiting.map(j=>resultRow(j,true)).join('')||resultsEmpty(I18n.t('Nada por decidir'),I18n.t('Cuando un trabajo termine, su resultado aparecerá aquí para que lo aceptes o lo descartes.')))
+  :resultsTab==='running'?(running.map(j=>resultRow(j,false)).join('')||resultsEmpty(I18n.t('Nada en marcha'),I18n.t('Los trabajos que delegues aparecerán aquí mientras se hacen.')))
+  :(rest.map(j=>resultRow(j,false)).join('')||resultsEmpty(I18n.t('Aún no hay resultados'),I18n.t('Aquí quedan los trabajos terminados y lo que decidiste sobre cada uno.')));
  if(body.dataset.html===html)return;body.dataset.html=html;body.innerHTML=html;
  $$('[data-result]').forEach(d=>d.addEventListener('toggle',()=>{const id=d.dataset.result;if(d.open){resultsOpen.add(id);if(!resultsSummaries.has(id)){resultsRequest('summary',id);resultsRequest('evidence',id)}}else resultsOpen.delete(id)}));
  $$('[data-result-shot]').forEach(b=>b.onclick=()=>{const id=b.dataset.resultShot;resultsLarge.has(id)?resultsLarge.delete(id):resultsLarge.add(id);b.classList.toggle('large')});
