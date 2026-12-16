@@ -9,7 +9,7 @@ import asyncio
 import re
 from typing import Any, Optional
 
-from . import factory_ops, ingress, ingress_http, mailer, outbox, schemas
+from . import factory_ops, identity, ingress, ingress_http, mailer, outbox, schemas
 from .factory_ops import Caller, FactoryOps, Gate
 
 TOOLSET = "agent_islands_factory"
@@ -20,6 +20,8 @@ STATUS_RE = re.compile(r"^/status(?:@\w+)?\s+(JOB-\d+)\s*$")
 # The route the gateway itself gives a session opened from this machine ("hermes chat", the TUI): its last
 # slot is the session's own chat id. A Telegram chat's detached conversation and a cron run have other routes.
 LOCAL_ROUTE_RE = re.compile(r"^agent:[^:]+:local:dm:(local-[0-9a-f]+)$")
+# Platforms whose allowlist is not <PLATFORM>_ALLOWED_USERS: A2A lists the peers it trusts.
+ALLOWLIST_VARS = {"a2a": "A2A_TRUSTED_PEERS"}
 
 _poller: Optional[asyncio.Task] = None
 _listener: Optional[asyncio.Task] = None
@@ -33,7 +35,7 @@ def _session(name: str) -> str:
 
 def _surface() -> str:
     """A gateway platform, or the source a local client's session bound; "" (refused) for a cron run, a
-    delegated child, a context with nothing bound, or a platform other than Telegram."""
+    delegated child, a context with nothing bound, or a platform other than Telegram and A2A."""
     from agent.delegation_context import is_delegated_child_context
     if _session("HERMES_CRON_SESSION") == "1" or is_delegated_child_context():
         return ""
@@ -42,14 +44,14 @@ def _surface() -> str:
         route = LOCAL_ROUTE_RE.match(_session("HERMES_SESSION_KEY"))
         return "cli" if route and route.group(1) == _session("HERMES_SESSION_CHAT_ID") else ""
     if platform:
-        return platform if platform == "telegram" else ""
+        return platform if platform in identity.JOB_PLATFORMS else ""
     return _session("HERMES_SESSION_SOURCE")
 
 
 def _allowed_users(platform: str) -> str:
     from gateway.platforms._shared import platform_gate_env
-    name = (platform or "").strip().upper()
-    return platform_gate_env(f"{name}_ALLOWED_USERS") if name.isidentifier() else ""
+    name = (platform or "").strip().lower()
+    return platform_gate_env(ALLOWLIST_VARS.get(name, f"{name.upper()}_ALLOWED_USERS")) if name.isidentifier() else ""
 
 
 def tool_caller() -> Caller:
@@ -81,9 +83,11 @@ def _register_tools(ctx: Any, ops: FactoryOps) -> None:
         "job_get": lambda args, **kw: ops.job_get(tool_caller(), args.get("job_id")),
         "job_cancel": lambda args, **kw: ops.job_cancel(tool_caller(), args.get("job_id")),
         "artifact_list": lambda args, **kw: ops.artifact_list(tool_caller(), args.get("job_id")),
+        "job_list": lambda args, **kw: ops.job_list(tool_caller()),
+        "job_report": lambda args, **kw: ops.job_report(tool_caller(), args.get("job_id")),
+        "capacity": lambda args, **kw: ops.capacity(tool_caller()),
     }
-    for schema in (schemas.PROJECT_LIST, schemas.JOB_CREATE, schemas.JOB_GET, schemas.JOB_CANCEL,
-                   schemas.ARTIFACT_LIST):
+    for schema in schemas.ALL:
         ctx.register_tool(name=schema["name"], toolset=TOOLSET, schema=schema, handler=handlers[schema["name"]],
                           description=schema["description"])
 
