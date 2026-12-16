@@ -10,6 +10,7 @@ import json
 import re
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Optional
+from urllib.parse import quote
 
 from . import client, identity
 
@@ -18,6 +19,9 @@ JOB_ID_RE = re.compile(r"^JOB-\d+$")
 PROFILE_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 NOT_LINKED = "This account is not linked to the factory."
 JOBS_SHOWN = 10
+JOBS_LISTED = 20
+JOB_LIST_FIELDS = ("id", "state", "project_id", "title", "implementer", "changed", "review", "reason", "updated_at")
+REPORT_CHARS = 6000
 
 
 @dataclass(frozen=True)
@@ -43,13 +47,15 @@ class Gate:
 
 
 def idempotency_key(caller: Caller, body: Mapping[str, Any]) -> tuple[str, str]:
-    """``(key, source_message_id)`` with key ``<channel>:<source_message_id>``. Telegram message ids are
-    unique per chat only, so its source_message_id is ``<chat_id>:<message_id>``. A surface without a
-    message id (the local CLI) uses its session id plus a digest of the request."""
+    """``(key, source_message_id)`` with key ``<channel>:<source_message_id>``. A platform's message ids are
+    unique per chat only (a Telegram chat, an A2A context), so its source_message_id is
+    ``<chat_id>:<message_id>``. A surface without a message id (the local CLI) uses its session id plus a
+    digest of the request."""
     channel = identity.channel_for(caller.surface) or "unknown"
     message_id = caller.message_id.strip()
-    if message_id and channel == "telegram":
-        message_id = f"{caller.chat_id.strip()}:{message_id}"
+    chat_id = caller.chat_id.strip()
+    if message_id and channel != "local" and chat_id:
+        message_id = f"{chat_id}:{message_id}"
     if not message_id:
         digest = hashlib.sha256(json.dumps(body, sort_keys=True).encode("utf-8")).hexdigest()[:16]
         message_id = f"{caller.session_id}-{digest}" if caller.session_id else digest
@@ -68,6 +74,40 @@ def _cancel(job_id: str) -> dict[str, Any]:
     return client.request("POST", client.job_path(job_id, "/cancel"), timeout=client.CANCEL_TIMEOUT_S)["job"]
 
 
+def _artifact_text(job_id: str, path: str) -> str:
+    """An artifact's text, capped; "" when the job has no such artifact."""
+    try:
+        raw = client.request_bytes(f"{client.job_path(job_id, '/artifacts')}?path={quote(path, safe='')}")
+    except client.FactoryError as exc:
+        if exc.status == 404:
+            return ""
+        raise
+    return raw.decode("utf-8", errors="replace")[:REPORT_CHARS]
+
+
+def _commit_to_continue(continues: object, project_id: str) -> str:
+    """The commit an earlier job of the same project ended on; the new job starts there."""
+    if not isinstance(continues, str) or not JOB_ID_RE.match(continues):
+        raise client.FactoryError("bad_request", "continues must be the id of an earlier job, like JOB-<n>.")
+    earlier = client.request("GET", client.job_path(continues))["job"]
+    if earlier.get("project_id") != project_id:
+        raise client.FactoryError("bad_request", "continues must name an earlier job in the same project.")
+    sha = earlier.get("result_sha")
+    if earlier.get("state") != "ready_for_review" or not sha:
+        raise client.FactoryError("bad_request", f"{continues} has no result to continue from yet.")
+    return str(sha)
+
+
+ACCOUNT_FIELDS = frozenset({"profile", "profiles", "allowed_profiles"})
+
+
+def _without_accounts(value: Any) -> Any:
+    """A copy of a tool result with every profile (account) field left out, at any depth."""
+    if isinstance(value, Mapping):
+        return {k: _without_accounts(v) for k, v in value.items() if k not in ACCOUNT_FIELDS}
+    return [_without_accounts(v) for v in value] if isinstance(value, list) else value
+
+
 def _error_json(code: str, message: str) -> str:
     return json.dumps({"error": {"code": code, "message": message}})
 
@@ -84,7 +124,9 @@ class FactoryOps:
         if principal is None:
             return _error_json("not_linked", NOT_LINKED)
         try:
-            return json.dumps(run(principal))
+            result = run(principal)
+            # Another agent learns what the factory can do, never which accounts it runs on.
+            return json.dumps(_without_accounts(result) if identity.channel_for(caller.surface) == "a2a" else result)
         except client.FactoryError as exc:
             return _error_json(exc.code, exc.message)
 
@@ -115,8 +157,11 @@ class FactoryOps:
             raise client.FactoryError("bad_request", "project_id, title and prompt are required.")
         # Implementer and profile join the request only when chosen; the factory applies the project's own.
         execution = {**({"implementer": implementer} if implementer else {}), **({"profile": profile} if profile else {})}
-        key, source_message_id = idempotency_key(caller, {**fields, **execution})
-        body = {**fields, "base_commit": None, "execution": execution,
+        continues = args.get("continues")
+        base_commit = _commit_to_continue(continues, fields["project_id"]) if continues not in (None, "") else None
+        key, source_message_id = idempotency_key(
+            caller, {**fields, **execution, **({"continues": continues} if base_commit else {})})
+        body = {**fields, "base_commit": base_commit, "execution": execution,
                 "source": {"channel": identity.channel_for(caller.surface), "source_message_id": source_message_id,
                            "principal": principal},
                 "idempotency_key": key}
@@ -140,6 +185,20 @@ class FactoryOps:
         return self._job_tool(caller, job_id, lambda: {
             "artifacts": client.request("GET", client.job_path(job_id, "/artifacts")).get("artifacts", [])})
 
+    def job_list(self, caller: Caller) -> str:
+        """The newest jobs first, as the factory lists them."""
+        return self.tool(caller, lambda _p: {"jobs": [
+            {name: job.get(name) for name in JOB_LIST_FIELDS}
+            for job in client.request("GET", "/v1/jobs").get("jobs", [])[:JOBS_LISTED]]})
+
+    def job_report(self, caller: Caller, job_id: str) -> str:
+        return self._job_tool(caller, job_id, lambda: {
+            "job": client.request("GET", client.job_path(job_id))["job"],
+            "summary": _artifact_text(job_id, "summary.md"), "report": _artifact_text(job_id, "report/REPORT.md")})
+
+    def capacity(self, caller: Caller) -> str:
+        return self.tool(caller, lambda _p: client.request("GET", "/v1/capacity"))
+
     def _job_tool(self, caller: Caller, job_id: object, run: Callable[[], dict[str, Any]]) -> str:
         def checked(_principal: str) -> dict[str, Any]:
             if not isinstance(job_id, str) or not JOB_ID_RE.match(job_id):
@@ -158,7 +217,7 @@ class FactoryOps:
 
     def jobs_text(self, caller: Caller) -> str:
         def run() -> str:
-            jobs = client.request("GET", "/v1/jobs").get("jobs", [])[-JOBS_SHOWN:]
+            jobs = client.request("GET", "/v1/jobs").get("jobs", [])[:JOBS_SHOWN]  # the factory lists newest first
             if not jobs:
                 return "There are no factory jobs yet."
             return "\n".join(f"{j.get('id')} · {_label(j.get('state'))} · {j.get('implementer')}" for j in jobs)

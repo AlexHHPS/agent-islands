@@ -9,9 +9,12 @@ provides_tools:
   - job_get
   - job_cancel
   - artifact_list
+  - job_list
+  - job_report
+  - capacity
 config_schema:
   identity_links:
     type: dict
     default: {}
     label: Identity links
-    description: "Maps a platform sender to a factory principal, e.g. telegram:<numeric user id>: owner. The sender must also be in TELEGRAM_ALLOWED_USERS."
+    description: "Maps a platform sender to a factory principal, e.g. telegram:<numeric user id>: owner. The sender must also be in TELEGRAM_ALLOWED_USERS. A trusted A2A peer is linked as a2a:<peer name> and must also be in A2A_TRUSTED_PEERS."

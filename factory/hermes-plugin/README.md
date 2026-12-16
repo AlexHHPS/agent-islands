@@ -6,7 +6,13 @@ Lets Hermes create and follow Agent Islands factory jobs:
   `title`, `prompt`, `implementer` = `claude-code` | `codex` | `pi` | `vibe` | `hermes`, default `claude-code`, optional
   `profile` = the Agent Islands profile (account) that runs the job, e.g. `claude-work`), `job_get`,
   `job_cancel`, `artifact_list`. `project_list` shows each project's default `profile` and the `profiles`
-  Agent Islands reports for its harnesses.
+  Agent Islands reports for its harnesses. `job_list` shows the 20 most recent jobs, newest first, with their
+  state, whether they changed anything and the owner's review. `job_report` returns a job with its `summary`
+  (the agent's closing reply) and its `report` (`report/REPORT.md`), each up to 6000 characters and empty when
+  the job left none. `capacity` says what can run now: available harnesses, usage left and active and queued
+  jobs. `job_create` also takes `continues` = the id of an earlier job of the same project that is ready for
+  review: the new job starts from that job's result. A job may only check, validate or answer a question; jobs
+  take long, so the model is told to return the id and read the job later instead of waiting.
 - **Deterministic commands** (no model): `/jobs`, `/cancel <JOB>`, `/artifacts <JOB>` on every surface, and
   `/status <JOB>` on Telegram. Replies hold state, job id, harness and artifact counts only.
 - **Notifications**: factory notifications are sent to the Telegram chat the job came from, or to the
@@ -54,12 +60,17 @@ The principal comes from the platform's sender id, never from message text:
   `hermes chat -q`), the TUI or the Desktop.
 - A messaging sender must be listed in its platform's `<PLATFORM>_ALLOWED_USERS` (a `*` wildcard does not
   count) **and** linked in the plugin settings as `<platform>:<sender id>: <principal>`. Tools for the model
-  stay limited to Telegram and local sessions; the commands work on any linked platform.
+  stay limited to Telegram, A2A and local sessions; the commands work on any linked platform.
+- Another agent that delegates to this one over the gateway's A2A platform is a principal under the same rule:
+  the peer's name must be in `A2A_TRUSTED_PEERS` (a `*` wildcard does not count) **and** linked as
+  `"a2a:<peer>": "<principal>"`, for example `"a2a:planner": owner`. The principal must be one the factory
+  knows: `owner`, or a name listed under `principals` in its `projects.json`. A peer's job has the channel
+  `a2a`; its notifications go to the Telegram home channel.
 - Anyone else, other platforms, cron runs, delegated subagents and calls with no bound session are refused
   before any request reaches the factory.
 
 The idempotency key of a job is `<channel>:<source_message_id>`: `telegram:<chat id>:<message id>` on Telegram
-(message ids are unique per chat only); on the local CLI, which has no message id, `local:<session id>-<request digest>`.
+(message ids are unique per chat only) and `a2a:<context id>:<message id>` for an A2A peer; on the local CLI, which has no message id, `local:<session id>-<request digest>`.
 
 ## Why `/status` is Telegram-only
 
@@ -172,6 +183,7 @@ Requirements: Hermes 1.0 or later (verified on 1.0.3) with `plugins.isolation` l
          settings:
            identity_links:
              "telegram:<OWNER_TELEGRAM_ID>": owner
+             # "a2a:planner": owner   # optional: a trusted A2A peer, also listed in A2A_TRUSTED_PEERS
    ```
 
    Notifications for jobs created outside Telegram go to the Telegram home channel

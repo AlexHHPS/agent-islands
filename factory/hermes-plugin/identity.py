@@ -9,22 +9,25 @@ from typing import Mapping, Optional
 # not one: the gateway also names a Telegram chat's detached conversation with it.
 LOCAL_SURFACES = frozenset({"cli", "oneshot", "tui", "gui", "desktop"})
 LOCAL_PRINCIPAL = "owner"
+# Gateway platforms whose sessions may create jobs: a Telegram sender, or a trusted agent delegating over A2A.
+JOB_PLATFORMS = frozenset({"telegram", "a2a"})
 PLATFORM_RE = re.compile(r"^[a-z][a-z0-9_]{1,30}$")
 
 
 def channel_for(surface: str) -> Optional[str]:
-    """The job source channel for a surface: ``local``, ``telegram``, or None when unsupported."""
+    """The job source channel for a surface: ``local``, ``telegram``, ``a2a``, or None when unsupported."""
     surface = (surface or "").strip().lower()
     if surface in LOCAL_SURFACES:
         return "local"
-    return "telegram" if surface == "telegram" else None
+    return surface if surface in JOB_PLATFORMS else None
 
 
 def resolve_principal(surface: str, sender_id: object, allowed_users_csv: str,
                       links: Mapping[str, str]) -> Optional[str]:
     """The linked principal, or None. A messaging sender must be listed in its platform's allowlist
     (``<PLATFORM>_ALLOWED_USERS``; a wildcard does not count) and linked as ``<platform>:<id>`` in
-    identity_links. The gateway's own "local" platform is no messaging platform and is never linked."""
+    identity_links. An A2A peer follows the same rule: its name must be in the trusted peers list and linked
+    as ``a2a:<peer>``. The gateway's own "local" platform is no messaging platform and is never linked."""
     if channel_for(surface) == "local":
         return LOCAL_PRINCIPAL
     platform = (surface or "").strip().lower()

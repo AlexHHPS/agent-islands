@@ -27,6 +27,8 @@ TESTS_DIR = Path(__file__).resolve().parent
 PLUGIN_DIR = TESTS_DIR.parent
 OWNER_ID = "111000111"
 STRANGER_ID = "222000222"
+PEER = "planner"  # an A2A peer that is trusted and linked
+UNLINKED_PEER = "reviewer"  # trusted, but linked to no principal
 
 sys.dont_write_bytecode = True  # no __pycache__ in the plugin tree or in Hermes' checkout
 # Test modules import helpers from this file; the plugin root itself stays off sys.path.
@@ -81,6 +83,7 @@ class FakeFactory:
         self.allowed_profiles: list[str] | None = None
         self.implementer = "claude-code"
         self.usage: list[dict] = []
+        self.principals: set[str] = {"owner", "instinct", "muse"}
 
     def handle(self, method: str, path: str, headers: dict, body: dict | None) -> tuple[int, dict, dict]:
         self.requests.append({"method": method, "path": path, "headers": headers, "body": body})
@@ -104,9 +107,11 @@ class FakeFactory:
         if parts == ["v1", "jobs"] and method == "POST":
             return self._create(body or {})
         if parts == ["v1", "jobs"]:
-            return 200, {"jobs": list(self.jobs.values())}, {}
+            return 200, {"jobs": list(reversed(self.jobs.values()))}, {}  # newest first, like the factory
         wanted = parse_qs(url.query).get("path")
         if len(parts) == 4 and parts[:2] == ["v1", "jobs"] and parts[3] == "artifacts" and wanted:
+            if (parts[2], wanted[0]) not in self.files:
+                return 404, {"error": {"code": "not_found", "message": "The artifact does not exist."}}, {}
             return 200, self.files[(parts[2], wanted[0])], {}
         if len(parts) >= 3 and parts[:2] == ["v1", "jobs"]:
             return self._job(method, parts[2], parts[3:])
@@ -125,6 +130,8 @@ class FakeFactory:
     def _create(self, body: dict) -> tuple[int, dict, dict]:
         if body.get("project_id") != "factory-demo":
             return 400, {"error": {"code": "unknown_project", "message": "Unknown project."}}, {}
+        if body["source"]["principal"] not in self.principals:
+            return 400, {"error": {"code": "invalid_request", "message": "The principal is not registered."}}, {}
         key = body["idempotency_key"]
         if key in self.keys:
             return 200, {"job": self.jobs[self.keys[key]]}, {}
@@ -234,13 +241,21 @@ class HermesSession:
 
     def __init__(self):
         self.vars: dict[str, str] = {}
-        self.gates: dict[str, str] = {"TELEGRAM_ALLOWED_USERS": f"{OWNER_ID},{STRANGER_ID}"}
+        self.gates: dict[str, str] = {"TELEGRAM_ALLOWED_USERS": f"{OWNER_ID},{STRANGER_ID}",
+                                      "A2A_TRUSTED_PEERS": f"{PEER},{UNLINKED_PEER}"}
         self.delegated = False
 
     def telegram_turn(self, sender: str, message_id: str, chat_id: str) -> None:
         self.vars = {"HERMES_SESSION_PLATFORM": "telegram", "HERMES_SESSION_ACTOR_ID": sender,
                      "HERMES_SESSION_MESSAGE_ID": message_id, "HERMES_SESSION_CHAT_ID": chat_id,
                      "HERMES_SESSION_ID": "sess-telegram"}
+
+    def a2a_turn(self, peer: str, message_id: str, context_id: str) -> None:
+        """A turn another agent delegated over the gateway's A2A platform: the sender is the peer's name and
+        the chat is the A2A context."""
+        self.vars = {"HERMES_SESSION_PLATFORM": "a2a", "HERMES_SESSION_ACTOR_ID": peer,
+                     "HERMES_SESSION_MESSAGE_ID": message_id, "HERMES_SESSION_CHAT_ID": context_id,
+                     "HERMES_SESSION_ID": "sess-a2a"}
 
     def cli_turn(self, session_id: str = "sess-cli", source: str = "oneshot") -> None:
         """What the gateway binds for a local client's turn (tui_gateway.server._set_session_context):
@@ -343,6 +358,6 @@ def entry(tmp_path, monkeypatch):
 
 @pytest.fixture
 def ctx(plugin, hermes):
-    fake = FakeCtx({"identity_links": {f"telegram:{OWNER_ID}": "owner"}})
+    fake = FakeCtx({"identity_links": {f"telegram:{OWNER_ID}": "owner", f"a2a:{PEER}": "owner"}})
     plugin.register(fake)
     return fake

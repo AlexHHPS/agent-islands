@@ -10,8 +10,9 @@ def call(ctx, name, args=None):
     return json.loads(ctx.tools[name]["handler"](args or {}, task_id="t1"))
 
 
-def test_registers_the_five_tools_in_one_toolset(ctx):
-    assert set(ctx.tools) == {"project_list", "job_create", "job_get", "job_cancel", "artifact_list"}
+def test_registers_its_tools_in_one_toolset(ctx):
+    assert set(ctx.tools) == {"project_list", "job_create", "job_get", "job_cancel", "artifact_list",
+                              "job_list", "job_report", "capacity"}
     assert {t["toolset"] for t in ctx.tools.values()} == {"agent_islands_factory"}
 
 
@@ -101,7 +102,8 @@ def test_unknown_implementer_is_rejected_without_request(ctx, factory, hermes):
 def test_unlinked_sender_cannot_use_any_tool(ctx, factory, hermes):
     hermes.telegram_turn(STRANGER_ID, message_id="44", chat_id=STRANGER_ID)
     for name, args in (("project_list", {}), ("job_create", CREATE), ("job_get", {"job_id": "JOB-1"}),
-                       ("job_cancel", {"job_id": "JOB-1"}), ("artifact_list", {"job_id": "JOB-1"})):
+                       ("job_cancel", {"job_id": "JOB-1"}), ("artifact_list", {"job_id": "JOB-1"}),
+                       ("job_list", {}), ("job_report", {"job_id": "JOB-1"}), ("capacity", {})):
         assert call(ctx, name, args)["error"]["code"] == "not_linked"
     assert factory.requests == []
 
