@@ -1380,5 +1380,8 @@
   "La fábrica no está instalada en este Mac.": "The factory is not installed on this Mac.",
   "Ese trabajo no existe.": "That job does not exist.",
   "La fábrica no responde. Comprueba que está en marcha.": "The factory is not answering. Check that it is running.",
-  "La fábrica no pudo completar la petición.": "The factory could not complete the request."
+  "La fábrica no pudo completar la petición.": "The factory could not complete the request.",
+  "Informe": "Report",
+  "Capturas": "Screenshots",
+  "Ampliar o reducir la captura": "Enlarge or shrink the screenshot"
 }

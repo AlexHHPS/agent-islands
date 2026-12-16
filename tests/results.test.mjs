@@ -23,6 +23,12 @@ try{
  assert.equal(await page.locator('[data-result-accept="JOB-3"]').textContent(),'Aceptar y fusionar');assert.equal(await page.locator('[data-result-accept="JOB-2"]').textContent(),'Aceptar');
  const summary=await (await page.waitForFunction(()=>messages.find(m=>m.action==='factory'&&m.method==='summary'&&m.job==='JOB-3'))).jsonValue();assert(await page.locator('[data-result="JOB-1"] .result-summary').isHidden(),'a decided job stays folded');await answer(summary,{result:{text:'People can recover their account.\n'}});
  assert.equal(await page.locator('[data-result="JOB-3"] .result-summary').textContent(),'People can recover their account.');
+ const evidence=await (await page.waitForFunction(()=>messages.find(m=>m.action==='factory'&&m.method==='evidence'&&m.job==='JOB-3'))).jsonValue();
+ const pixel='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+ await answer(evidence,{result:{report:'# Report\nRecovery works end to end.',images:[{name:'recover.png',data:pixel}]}});
+ assert((await page.locator('[data-result="JOB-3"]').textContent()).includes('Recovery works end to end.'));
+ const shot=page.locator('[data-result-shot="JOB-3/recover.png"]');assert.equal(await shot.locator('img').getAttribute('alt'),'recover.png');
+ await shot.click();assert(await shot.evaluate(b=>b.classList.contains('large')),'a screenshot enlarges in place');
  await page.locator('[data-result-accept="JOB-3"]').click();
  const accept=await last('accept');assert.equal(accept.job,'JOB-3');assert(await page.locator('[data-result-accept="JOB-3"]').isDisabled(),'no second decision while one is on its way');
  await answer(accept,{error:'The project has uncommitted changes.'});
@@ -35,5 +41,5 @@ try{
  await page.locator('[data-result-dismiss="JOB-2"]').click();assert.equal((await last('dismiss')).job,'JOB-2');
  await page.locator('#results-close').click();assert(!(await page.locator('#results-dialog').isVisible()));
  assert.deepEqual(errors,[]);
- console.log('PASS results inbox: grouped jobs, count, summary on demand, accept and dismiss, refused merge');
+ console.log('PASS results inbox: grouped jobs, count, summary, report and screenshots on demand, accept and dismiss, refused merge');
 }finally{await browser.close()}

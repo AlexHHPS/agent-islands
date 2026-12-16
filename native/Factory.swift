@@ -15,11 +15,13 @@ extension AppDelegate {
         switch method {
         case "list": calls = [("GET", "/v1/jobs"), ("GET", "/v1/projects")]
         case "summary": calls = [("GET", "/v1/jobs/\(job)/artifacts?path=summary.md")]
+        case "evidence": calls = []
         case "accept", "dismiss": calls = [("POST", "/v1/jobs/\(job)/\(method)")]
         default: finish(["error": L("Ese trabajo no existe.")]); return
         }
         DispatchQueue.global(qos: .userInitiated).async {
             var result: [String: Any] = [:]
+            if method == "evidence" { finish(self.factoryEvidence(job, token: token)); return }
             for (verb, path) in calls {
                 let (status, bytes) = self.factoryFetch(verb, path, token: token)
                 if status == 0 { finish(["error": L("La fábrica no responde. Comprueba que está en marcha."), "unavailable": true]); return }
@@ -33,6 +35,26 @@ extension AppDelegate {
             }
             finish(["result": result])
         }
+    }
+
+    /// The report and the screenshots an agent left with a job, bounded in number and size so they fit the window.
+    private func factoryEvidence(_ job: String, token: String) -> [String: Any] {
+        let (status, bytes) = factoryFetch("GET", "/v1/jobs/\(job)/artifacts", token: token)
+        guard status == 200, let listed = ((try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any])?["artifacts"] as? [[String: Any]] else {
+            return status == 0 ? ["error": L("La fábrica no responde. Comprueba que está en marcha."), "unavailable": true] : ["error": L("La fábrica no pudo completar la petición.")]
+        }
+        var report = "", images: [[String: String]] = []
+        for artifact in listed {
+            guard let path = artifact["path"] as? String, path.hasPrefix("report/"), let size = artifact["bytes"] as? Int,
+                  let query = path.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { continue }
+            let kind = (path as NSString).pathExtension.lowercased(), isImage = ["png", "jpg", "jpeg"].contains(kind)
+            guard path == "report/REPORT.md" || (isImage && images.count < 6 && size <= 4_000_000) else { continue }
+            let (code, data) = factoryFetch("GET", "/v1/jobs/\(job)/artifacts?path=" + query, token: token)
+            guard code == 200 else { continue }
+            if isImage { images.append(["name": (path as NSString).lastPathComponent, "data": "data:image/" + (kind == "png" ? "png" : "jpeg") + ";base64," + data.base64EncodedString()]) }
+            else { report = String(String(decoding: data, as: UTF8.self).prefix(20000)) }
+        }
+        return ["result": ["report": report, "images": images]]
     }
 
     private func factoryFetch(_ verb: String, _ path: String, token: String) -> (Int, Data) {
