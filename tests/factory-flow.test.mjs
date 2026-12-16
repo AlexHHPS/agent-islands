@@ -126,7 +126,21 @@ try{
  assert.equal(accepted.status,200);assert.deepEqual([accepted.body.merged,accepted.body.branch,accepted.body.job.review],[true,'main','accepted']);
  assert.equal(git(repo,'rev-parse','main'),done.result_sha,'the project branch now holds the result');
  assert.equal((await api('POST',`/v1/jobs/${a.id}/dismiss`)).body.error.code,'already_reviewed');
- console.log('PASS factory flow: queued to ready_for_review, single active lease, manifest sha256, outbox and ack, failed tests, confirmed, pending and validating cancel');
+ // The owner registers a repository as a project and forgets it; the repository itself is never touched.
+ const second=join(root,'Second App');makeRepo(second);
+ assert.equal((await api('POST','/v1/projects',{repo:join(root,'missing'),test:'node --test'})).body.error.code,'invalid_project');
+ assert.equal((await api('POST','/v1/projects',{repo:root,test:'node --test'})).status,400,'a folder that is not a repository is refused');
+ assert.equal((await api('POST','/v1/projects',{repo:second,test:' '})).status,400,'a test command is required');
+ const added=await api('POST','/v1/projects',{repo:second,test:'node --test'});
+ assert.equal(added.status,201);assert.deepEqual([added.body.project.id,added.body.project.name,'repo' in added.body.project],['second-app','Second App',false]);
+ assert.equal((await api('POST','/v1/projects',{repo:second,test:'node --test'})).status,400,'the same folder is not registered twice');
+ assert.deepEqual((await api('GET','/v1/projects')).body.projects.map(p=>p.id),['factory-demo','second-app']);
+ const onSecond=await api('POST','/v1/jobs',jobBody({project_id:'second-app'}));assert.equal(onSecond.status,201,'a job can be created on the new project');
+ assert.equal((await api('DELETE','/v1/projects/second-app')).body.error.code,'project_busy');
+ await api('POST',`/v1/jobs/${onSecond.body.job.id}/cancel`);await until(onSecond.body.job.id,'cancelled');
+ assert.equal((await api('DELETE','/v1/projects/second-app')).status,200);assert.equal((await api('DELETE','/v1/projects/second-app')).status,404);
+ assert.deepEqual((await api('GET','/v1/projects')).body.projects.map(p=>p.id),['factory-demo']);assert.equal(git(second,'status','--porcelain'),'');
+ console.log('PASS factory flow: queued to ready_for_review, single active lease, manifest sha256, outbox and ack, failed tests, confirmed, pending and validating cancel, project added and removed');
 }finally{
  if(factory)await stopFactory(factory);
  if(fake)await fake.close();

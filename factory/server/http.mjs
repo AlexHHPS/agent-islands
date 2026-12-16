@@ -8,6 +8,7 @@ import {isSafeArtifactPath} from './artifacts.mjs';
 import {TERMINAL_STATES,ACTIVE_STATES} from './states.mjs';
 import {readUsage,budget,claudeWindows} from '../night/usage.mjs';
 import {mergeResult,ReviewError} from './review.mjs';
+import {addProject,removeProject,publicProject,ProjectError} from './projects.mjs';
 
 const MAX_BODY=64*1024;
 const digest=value=>createHash('sha256').update(String(value)).digest();
@@ -26,7 +27,19 @@ export function createApi({store,runner,control,config,projects,principals=()=>[
  const jobOr404=key=>{const id=parseJobKey(key),row=id&&store.jobRow(id);if(!row)throw new HttpError(404,'not_found','The job does not exist.');return row};
  const routes=[
   ['GET',/^\/v1\/health$/,()=>[200,{api:'ok',db:store.get('SELECT 1 AS ok').ok===1?'ok':'error',daemon_connected:control.connected,version:control.connected&&control.health?.version||config.version,harnesses:control.harnesses,profiles:control.profiles}]],
-  ['GET',/^\/v1\/projects$/,()=>[200,{projects:projects().map(({id,name,harnesses,implementer='claude-code',profile=null,profiles=null})=>({id,name,harnesses,implementer,profile,allowed_profiles:profiles}))}]],
+  ['GET',/^\/v1\/projects$/,()=>[200,{projects:projects().map(publicProject)}]],
+  // The owner registers a repository of this machine as a project, or forgets one. Neither touches the repository.
+  ['POST',/^\/v1\/projects$/,async req=>{
+   try{const project=addProject(config.projectsFile,await readJson(req));store.syncProjects(projects(),principals());return [201,{project:publicProject(project)}]}
+   catch(error){if(error instanceof ProjectError)throw new HttpError(400,'invalid_project',error.message);throw error}
+  }],
+  ['DELETE',/^\/v1\/projects\/([^/]+)$/,(req,url,[key])=>{
+   const id=decodeURIComponent(key);
+   if(!projects().some(p=>p.id===id))throw new HttpError(404,'not_found','The project does not exist.');
+   if(store.jobs().some(j=>j.project_id===id&&!TERMINAL_STATES.includes(j.state)))throw new HttpError(409,'project_busy','The project has jobs that have not finished.');
+   removeProject(config.projectsFile,id);
+   return [200,{ok:true}];
+  }],
   // What a planner needs before it starts work: which agents can run, the usage each account has left, and how busy the factory is.
   ['GET',/^\/v1\/capacity$/,()=>{
    const codex=control.profiles.filter(p=>p.harness==='codex').map(p=>p.id),jobs=store.jobs();

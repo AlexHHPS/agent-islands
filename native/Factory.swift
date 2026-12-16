@@ -4,29 +4,39 @@ import Cocoa
 /// The service listens on this Mac only and its token never leaves the native side.
 extension AppDelegate {
     func factoryCall(_ body: [String: Any]) {
-        let requestID = body["requestId"] as? String ?? UUID().uuidString, method = body["method"] as? String ?? "list", job = body["job"] as? String ?? ""
+        let requestID = body["requestId"] as? String ?? UUID().uuidString, method = body["method"] as? String ?? "list", job = body["job"] as? String ?? "", project = body["project"] as? String ?? ""
         let finish: ([String: Any]) -> Void = { fields in
             DispatchQueue.main.async { self.emit("factoryResult", fields.merging(["requestId": requestID, "method": method, "job": job]) { _, new in new }) }
         }
         let token = (try? String(contentsOf: support.appendingPathComponent("factory/token"), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !token.isEmpty else { finish(["error": L("La fábrica no está instalada en este Mac."), "unavailable": true]); return }
-        guard method == "list" || job.range(of: "^JOB-[1-9][0-9]{0,15}$", options: .regularExpression) != nil else { finish(["error": L("Ese trabajo no existe.")]); return }
+        if method == "pickFolder" { factoryPickFolder(finish); return }
+        let forProject = ["addProject", "removeProject"].contains(method)
+        guard method == "list" || forProject || job.range(of: "^JOB-[1-9][0-9]{0,15}$", options: .regularExpression) != nil else { finish(["error": L("Ese trabajo no existe.")]); return }
+        var payload: Data?
         let calls: [(String, String)]
         switch method {
         case "list": calls = [("GET", "/v1/jobs"), ("GET", "/v1/projects")]
         case "summary": calls = [("GET", "/v1/jobs/\(job)/artifacts?path=summary.md")]
         case "evidence": calls = []
         case "accept", "dismiss": calls = [("POST", "/v1/jobs/\(job)/\(method)")]
+        case "addProject":
+            var fields: [String: Any] = ["repo": body["repo"] as? String ?? "", "test": body["test"] as? String ?? ""]
+            if let name = body["name"] as? String, !name.trimmingCharacters(in: .whitespaces).isEmpty { fields["name"] = name }
+            payload = try? JSONSerialization.data(withJSONObject: fields); calls = [("POST", "/v1/projects")]
+        case "removeProject":
+            guard !project.isEmpty, let id = project.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { finish(["error": L("Ese proyecto no existe.")]); return }
+            calls = [("DELETE", "/v1/projects/" + id)]
         default: finish(["error": L("Ese trabajo no existe.")]); return
         }
         DispatchQueue.global(qos: .userInitiated).async {
             var result: [String: Any] = [:]
             if method == "evidence" { finish(self.factoryEvidence(job, token: token)); return }
             for (verb, path) in calls {
-                let (status, bytes) = self.factoryFetch(verb, path, token: token)
+                let (status, bytes) = self.factoryFetch(verb, path, token: token, body: payload)
                 if status == 0 { finish(["error": L("La fábrica no responde. Comprueba que está en marcha."), "unavailable": true]); return }
                 let object = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any]
-                if status != 200 {
+                if !(200...299).contains(status) {
                     if method == "summary" && status == 404 { finish(["result": ["text": ""]]); return }
                     finish(["error": (object?["error"] as? [String: Any])?["message"] as? String ?? L("La fábrica no pudo completar la petición.")]); return
                 }
@@ -57,10 +67,20 @@ extension AppDelegate {
         return ["result": ["report": report, "images": images]]
     }
 
-    private func factoryFetch(_ verb: String, _ path: String, token: String) -> (Int, Data) {
+    /// The owner picks the folder of a project; only its path goes back to the window.
+    private func factoryPickFolder(_ finish: @escaping ([String: Any]) -> Void) {
+        let panel = NSOpenPanel(); panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.allowsMultipleSelection = false; panel.prompt = L("Elegir carpeta")
+        panel.beginSheetModal(for: window) { response in
+            let url = response == .OK ? panel.url?.resolvingSymlinksInPath() : nil
+            finish(["result": ["repo": url?.path ?? "", "name": url?.lastPathComponent ?? ""]])
+        }
+    }
+
+    private func factoryFetch(_ verb: String, _ path: String, token: String, body: Data? = nil) -> (Int, Data) {
         guard let url = URL(string: "http://127.0.0.1:8787" + path) else { return (0, Data()) }
         var request = URLRequest(url: url); request.httpMethod = verb; request.timeoutInterval = 120
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        if let body { request.httpBody = body; request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         let config = URLSessionConfiguration.ephemeral; config.httpShouldSetCookies = false
         let client = URLSession(configuration: config), done = DispatchSemaphore(value: 0)
         var status = 0, bytes = Data()
