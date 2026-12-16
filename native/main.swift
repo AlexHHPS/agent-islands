@@ -727,6 +727,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 applyLanguage(language, from: web)
             case "ready": publish()
             case "operations": qaCall(b)
+            case "factory": factoryCall(b)
             case "visualReferenceOpen": if let id = b["referenceId"] as? String { try openVisualReference(id) }
             case "workspaceSave":
                 try saveProjectWorkspace(b); emit("workspaceResult", ["success": true])

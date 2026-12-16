@@ -7,7 +7,9 @@ export const parseJobKey=key=>{const m=/^JOB-([1-9][0-9]{0,15})$/.exec(key||'');
 export const attemptDir=number=>`attempt-${String(number).padStart(3,'0')}`;
 const LEASE='active_job';
 
-const toJob=row=>row&&({id:jobKey(row.id),state:row.state,project_id:row.project_id,title:row.title,implementer:row.implementer,profile:row.profile??null,created_at:row.created_at,updated_at:row.updated_at,result_sha:row.result_sha,reason:row.reason,attempt:row.attempt});
+const toJob=row=>row&&({id:jobKey(row.id),state:row.state,project_id:row.project_id,title:row.title,implementer:row.implementer,profile:row.profile??null,created_at:row.created_at,updated_at:row.updated_at,result_sha:row.result_sha,changed:Boolean(row.result_sha&&row.result_sha!==row.base_sha),review:row.review??null,reason:row.reason,attempt:row.attempt});
+// A job row with the commit its current attempt started from, which tells a change from a report.
+const JOB_ROWS='SELECT j.*,(SELECT a.base_sha FROM attempts a WHERE a.job_id=j.id AND a.number=j.attempt) AS base_sha FROM jobs j';
 
 export class FactoryStore{
  constructor(db){this.db=db}
@@ -35,9 +37,11 @@ export class FactoryStore{
    return {job:this.job(id),created:true};
   });
  }
- jobRow(id){return this.get('SELECT * FROM jobs WHERE id=?',id)}
+ jobRow(id){return this.get(`${JOB_ROWS} WHERE j.id=?`,id)}
  job(id){return toJob(this.jobRow(id))}
- jobs(){return this.all('SELECT * FROM jobs ORDER BY id DESC LIMIT 200').map(toJob)}
+ jobs(){return this.all(`${JOB_ROWS} ORDER BY j.id DESC LIMIT 200`).map(toJob)}
+ // The owner's decision on a finished job. It is recorded once and never changes the job's state.
+ review(jobId,decision,detail={}){return transaction(this.db,()=>{this.run('UPDATE jobs SET review=?,updated_at=? WHERE id=?',decision,now(),jobId);this.addEventRaw(jobId,'review',{decision,...detail});return this.job(jobId)})}
  activeJobRows(){return this.all(`SELECT * FROM jobs WHERE state IN (${ACTIVE_STATES.map(()=>'?').join(',')}) ORDER BY id`,...ACTIVE_STATES)}
 
  addEventRaw(jobId,type,data){

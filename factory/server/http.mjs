@@ -7,6 +7,7 @@ import {validateJobBody} from './validate.mjs';
 import {isSafeArtifactPath} from './artifacts.mjs';
 import {TERMINAL_STATES,ACTIVE_STATES} from './states.mjs';
 import {readUsage,budget,claudeWindows} from '../night/usage.mjs';
+import {mergeResult,ReviewError} from './review.mjs';
 
 const MAX_BODY=64*1024;
 const digest=value=>createHash('sha256').update(String(value)).digest();
@@ -51,6 +52,20 @@ export function createApi({store,runner,control,config,projects,principals=()=>[
    const row=jobOr404(key);
    if(TERMINAL_STATES.includes(row.state))throw new HttpError(409,'invalid_state','The job has already finished.');
    return [200,{job:await runner.cancel(row.id)}];
+  }],
+  // The owner's decision on a finished job. Accepting merges its commits into the project on this machine; nothing is pushed.
+  ['POST',/^\/v1\/jobs\/([^/]+)\/(accept|dismiss)$/,async(req,url,[key,decision])=>{
+   const row=jobOr404(key);
+   if(row.state!=='ready_for_review')throw new HttpError(409,'invalid_state','Only a job that is ready for review can be accepted or dismissed.');
+   if(row.review)throw new HttpError(409,'already_reviewed',`The job was already ${row.review}.`);
+   let outcome={merged:false,branch:null};
+   if(decision==='accept'){
+    const project=projects().find(p=>p.id===row.project_id);
+    if(!project)throw new HttpError(409,'not_merged','The project is no longer registered.');
+    try{outcome=await mergeResult(project,store.job(row.id))}
+    catch(error){if(error instanceof ReviewError)throw new HttpError(409,'not_merged',error.message);throw error}
+   }
+   return [200,{job:store.review(row.id,decision==='accept'?'accepted':'dismissed',outcome),...outcome}];
   }],
   ['GET',/^\/v1\/jobs\/([^/]+)\/artifacts$/,(req,url,[key])=>{
    const row=jobOr404(key),path=url.searchParams.get('path');

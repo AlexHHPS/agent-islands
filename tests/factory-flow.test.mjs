@@ -32,6 +32,7 @@ try{
  const worktree=join(home,'workspaces',a.id,'attempt-001');
  assert.equal(done.result_sha,git(repo,'rev-parse',`job/${a.id}`),'result_sha is the job branch head');
  assert.notEqual(done.result_sha,base);
+ assert.equal(done.changed,true);assert.equal(done.review,null);
  assert.equal(git(worktree,'log','-1','--format=%an'),'Agent Islands Factory');
  assert.equal(git(repo,'rev-parse','main'),base,'the project default branch is untouched');
  const dir=join(home,'artifacts',a.id,'attempt-001'),manifest=JSON.parse(readFileSync(join(dir,'manifest.json'),'utf8'));
@@ -98,6 +99,8 @@ try{
  const check=(await api('POST','/v1/jobs',jobBody())).body.job;
  await until(check.id,'implementing');fake.complete(sessionOf(check.id).sessionId,{status:'completed',exitCode:0,text:'All 12 checks pass.'});
  const checked=await until(check.id,'ready_for_review');
+ assert.equal(checked.changed,false);
+ const noted=(await api('POST',`/v1/jobs/${check.id}/dismiss`)).body;assert.deepEqual([noted.merged,noted.job.review,noted.job.state],[false,'dismissed','ready_for_review']);
  assert.equal(checked.result_sha,base,'nothing was committed');assert.match(checked.reason,/^No changes/);
  assert.equal((await api('GET',`/v1/jobs/${check.id}/artifacts?path=summary.md`)).body.toString().trim(),'All 12 checks pass.');
  assert.equal(JSON.parse((await api('GET',`/v1/jobs/${check.id}/artifacts?path=manifest.json`)).body).changed,false);
@@ -113,6 +116,16 @@ try{
  await new Promise(r=>setTimeout(r,1200));
  assert.equal(sessionOf(f.id),undefined);
  assert.deepEqual((await api('GET','/v1/notifications?after=0')).body.notifications.map(n=>n.state),['failed','ready_for_review','failed'],'cancel does not notify');
+ // The owner's decision: accepting merges the result into the project here, once; uncommitted work in the project stops it.
+ assert.equal((await api('POST',`/v1/jobs/${silent.id}/accept`)).status,409,'only a job that is ready for review can be accepted');
+ writeFileSync(join(repo,'package.json'),'{}\n');
+ const dirty=await api('POST',`/v1/jobs/${a.id}/accept`);
+ assert.equal(dirty.status,409);assert.equal(dirty.body.error.code,'not_merged');assert.equal(git(repo,'rev-parse','main'),base,'a refused merge leaves the project alone');
+ git(repo,'checkout','-q','--','package.json');
+ const accepted=await api('POST',`/v1/jobs/${a.id}/accept`);
+ assert.equal(accepted.status,200);assert.deepEqual([accepted.body.merged,accepted.body.branch,accepted.body.job.review],[true,'main','accepted']);
+ assert.equal(git(repo,'rev-parse','main'),done.result_sha,'the project branch now holds the result');
+ assert.equal((await api('POST',`/v1/jobs/${a.id}/dismiss`)).body.error.code,'already_reviewed');
  console.log('PASS factory flow: queued to ready_for_review, single active lease, manifest sha256, outbox and ack, failed tests, confirmed, pending and validating cancel');
 }finally{
  if(factory)await stopFactory(factory);
