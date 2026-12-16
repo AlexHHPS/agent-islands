@@ -357,11 +357,12 @@ class Ingress:
     def _view(self, entry: Mapping[str, Any]) -> dict[str, Any]:
         view = {"request_id": entry["request_id"], "status": entry["status"], "project_id": entry["project_id"],
                 "title": entry["title"], "job_id": entry["job_id"], "risk": entry.get("risk"),
-                "result_sha": None, "reason": None,
+                "result_sha": None, "reason": None, "changed": None, "review": None,
                 **({"continues": entry["continues"]} if entry.get("continues") else {})}
         if entry["job_id"]:
             job = client.request("GET", client.job_path(entry["job_id"]))["job"]
-            view.update(status=job.get("state"), result_sha=job.get("result_sha"), reason=job.get("reason"))
+            view.update(status=job.get("state"), result_sha=job.get("result_sha"), reason=job.get("reason"),
+                        changed=job.get("changed"), review=job.get("review"))
         return view
 
     def _cancel(self, entry: Mapping[str, Any]) -> dict[str, Any]:

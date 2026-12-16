@@ -85,6 +85,8 @@ A cloud assistant never gets the factory token. It talks to a small listener the
 | What can run now | `GET /v1/capacity`: each implementer's `state`; whether it reports usage at all (`usage_reported`: Codex and Claude Code do, the others only say so when they hit a limit); the `left_percent` and `resets_at` of its tightest window, every window in `windows` (`5h`, `week`) and `as_of`, when that was read (Claude Code's figures are as old as its last job; null until one ran); and the factory's `jobs` (`active`, `queued`) |
 | Projects it may use | `GET /v1/projects`: each with `harnesses` (registered) and `implementers` (those the app can run now) |
 
+A request also says what became of its result: `changed` is false when the job only reported (a check, a question), and `review` is `accepted` or `dismissed` once the owner has decided, `null` until then. A decision changes the list's `etag`, so a waiting read returns.
+
 - Each client has its own credential (`Authorization: Bearer …`), stored as a SHA-256 in
   `~/Library/Application Support/Agent Islands/factory/ingress.json` (owner-only; a looser mode is refused).
   The file is read on every request, so removing a client revokes it at once. The client, its projects and

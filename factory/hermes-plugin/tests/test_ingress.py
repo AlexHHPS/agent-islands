@@ -151,11 +151,11 @@ def test_accepting_creates_one_job_for_the_client_principal(plugin, factory, ent
     assert len(sent) == 1 and sent[0]["source"] == {"channel": "ingress", "source_message_id": "instinct:req-104",
                                                     "principal": "instinct"}
     assert sent[0]["prompt"].endswith("Acceptance criteria:\n- Show only unassigned tasks")
-    factory.jobs["JOB-1"].update(state="ready_for_review", result_sha="abc1234")
+    factory.jobs["JOB-1"].update(state="ready_for_review", result_sha="abc1234", changed=True, review="accepted")
     _, reply = door.handle("GET", "/v1/requests/req-104", entry.auth(), b"")
     assert reply["request"] == {"request_id": "req-104", "status": "ready_for_review", "project_id": "factory-demo",
                                 "title": "Add the Unassigned filter", "job_id": "JOB-1", "risk": None,
-                                "result_sha": "abc1234", "reason": None}
+                                "result_sha": "abc1234", "reason": None, "changed": True, "review": "accepted"}
 
 
 def test_declining_starts_nothing_and_tells_the_client(plugin, factory, entry):
