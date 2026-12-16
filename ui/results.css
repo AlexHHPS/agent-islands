@@ -1,0 +1,5 @@
+#results-dialog{width:min(56rem,calc(100vw - var(--space-8)));max-height:calc(100svh - var(--space-8));overflow:auto}
+#results-dialog h2{font-size:var(--text-xl)}
+#results-status{padding:var(--space-3);font-size:var(--text-sm);border:1px solid var(--border);border-radius:var(--radius-sm);margin-top:var(--space-3)}
+.result-summary{font:inherit;font-size:var(--text-sm);line-height:var(--leading-body);white-space:pre-wrap;overflow-wrap:anywhere;max-height:22rem;overflow:auto;margin-block:var(--space-3);padding:var(--space-3);background:var(--secondary);border-radius:var(--radius-sm)}
+#results-count:empty{display:none}

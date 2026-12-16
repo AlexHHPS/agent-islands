@@ -21,6 +21,7 @@ Changes are grouped by user-visible behavior. Versions before public distributio
 - A job that changes nothing is no longer a failure when the agent reports what it found (a check, a diagnosis): it ends ready for review on the commit it started from, with its summary, report and test log, and says "No changes". A job with no change and no report still fails.
 - A Hermes plugin (`factory/hermes-plugin`) lets the owner create, follow and cancel jobs from the Hermes chat or Telegram, and sends a short notification when a job changes state.
 - The owner can let one external client choose the profile of its jobs (`ingress_admin.py profiles <client>`, off by default). The client's project list then shows the profiles each project allows, and every client sees which implementers can run now; `GET /v1/projects` on the factory reports each project's `allowed_profiles`.
+- Results inbox. The sidebar has a Results window that shows the factory's jobs: those that wait for your decision (with a count on the button), those in progress and the recent ones, each with its summary. Accept merges a job's commits into the project's branch on this Mac (`POST /v1/jobs/<id>/accept`); it never pushes, refuses when the project has uncommitted changes or the result no longer merges cleanly, and a job that changed nothing is simply marked accepted. Dismiss (`POST /v1/jobs/<id>/dismiss`) records the decision and leaves the job branch in place. Jobs report `changed` and `review`.
 
 ## 0.17.1 — Native macOS shell and terminal shutdown
 

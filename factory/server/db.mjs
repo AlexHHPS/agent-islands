@@ -13,7 +13,7 @@ CREATE TABLE resource_leases(name TEXT PRIMARY KEY,job_id INTEGER NOT NULL REFER
 CREATE TABLE principals(id TEXT PRIMARY KEY,created_at TEXT NOT NULL);
 CREATE TABLE identity_links(channel TEXT NOT NULL,external_id TEXT NOT NULL,principal_id TEXT NOT NULL REFERENCES principals(id),created_at TEXT NOT NULL,PRIMARY KEY(channel,external_id));
 CREATE TABLE notification_outbox(id INTEGER PRIMARY KEY AUTOINCREMENT,job_id INTEGER NOT NULL REFERENCES jobs(id),state TEXT NOT NULL,channel TEXT NOT NULL,source_message_id TEXT NOT NULL,artifact_count INTEGER NOT NULL,created_at TEXT NOT NULL,acked_at TEXT);
-`,'ALTER TABLE jobs ADD COLUMN profile TEXT;'];
+`,'ALTER TABLE jobs ADD COLUMN profile TEXT;','ALTER TABLE jobs ADD COLUMN review TEXT;'];
 
 export function openDatabase(file){
  const db=new DatabaseSync(file);
