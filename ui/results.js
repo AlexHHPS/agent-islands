@@ -4,7 +4,7 @@
 var results={jobs:[],projects:[]},resultsPending=new Map(),resultsSummaries=new Map(),resultsEvidence=new Map(),resultsLarge=new Set(),resultsOpen=new Set(),resultsBusy=new Set(),resultsLoaded=false,resultsAsked=0,resultsSeen=new Set();
 const RESULTS_ACTIVE=['queued','preparing','implementing','validating','blocked'];
 const resultsDialog=document.createElement('dialog');resultsDialog.id='results-dialog';resultsDialog.dataset.slot='results';
-resultsDialog.innerHTML=ht`<div class="dialog-heading"><h2>Resultados</h2><button type="button" id="results-close" class="icon-button" aria-label="Cerrar resultados" title="Cerrar resultados">${icon('close')}</button></div><p id="results-status" role="status" hidden></p><div id="results-body"></div>`;
+resultsDialog.innerHTML=ht`<div class="dialog-heading"><h2>Resultados</h2><button type="button" id="results-close" class="icon-button" aria-label="Cerrar resultados" title="Cerrar resultados">${icon('close')}</button></div><p id="results-status" role="status" hidden></p><div id="results-body"></div><div id="results-projects"></div>`;
 document.body.append(resultsDialog);
 const resultsButton=document.createElement('button');resultsButton.id='open-results';resultsButton.type='button';resultsButton.innerHTML=ht`${icon('complete')}<span>Resultados</span><span class="nav-count" id="results-count"></span>`;I18n.attribute(resultsButton,'title',()=>I18n.t('Resultados'));resultsButton.onclick=()=>openResults();$('#sidebar-tools').append(resultsButton);
 $('#results-close').onclick=()=>resultsDialog.close();
@@ -59,7 +59,7 @@ window.receiveNative=message=>{
  if(data.method==='list'){results={jobs:data.result.jobs||[],projects:data.result.projects||[]};resultsLoaded=true;if(!$('#results-status').classList.contains('results-outcome'))resultsNotice('')}
  else if(data.method==='summary')resultsSummaries.set(data.job,data.result.text.trim());
  else if(data.method==='evidence')resultsEvidence.set(data.job,{report:data.result.report||'',images:data.result.images||[]});
- else{
+ else if(data.method==='accept'||data.method==='dismiss'){
   const merged=data.result.merged,branch=data.result.branch;
   resultsNotice(data.method==='dismiss'?I18n.t('Descartado. El trabajo queda en su rama por si lo necesitas.'):merged?I18n.t('Aceptado y fusionado en {0}.',branch):branch?I18n.t('Aceptado. {0} ya contenía este resultado.',branch):I18n.t('Aceptado.'));
   resultsRequest('list');

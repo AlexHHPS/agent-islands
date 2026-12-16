@@ -1383,5 +1383,15 @@
   "La fábrica no pudo completar la petición.": "La fábrica no pudo completar la petición.",
   "Informe": "Informe",
   "Capturas": "Capturas",
-  "Ampliar o reducir la captura": "Ampliar o reducir la captura"
+  "Ampliar o reducir la captura": "Ampliar o reducir la captura",
+  "Quitar": "Quitar",
+  "Comando de pruebas": "Comando de pruebas",
+  "npm test": "npm test",
+  "La fábrica trabaja en ramas aparte y ejecuta este comando para comprobar cada resultado.": "La fábrica trabaja en ramas aparte y ejecuta este comando para comprobar cada resultado.",
+  "Añadir proyecto…": "Añadir proyecto…",
+  "Proyectos": "Proyectos",
+  "Proyecto añadido: {0}.": "Proyecto añadido: {0}.",
+  "Proyecto quitado. Su carpeta y sus ramas siguen como estaban.": "Proyecto quitado. Su carpeta y sus ramas siguen como estaban.",
+  "Ese proyecto no existe.": "Ese proyecto no existe.",
+  "Elegir carpeta": "Elegir carpeta"
 }

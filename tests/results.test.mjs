@@ -39,7 +39,21 @@ try{
  assert.equal(await page.locator('#results-count').textContent(),'1');assert.equal(await page.locator('[data-result-accept]').count(),1);
  assert((await page.locator('[data-result="JOB-3"] summary').textContent()).includes('Aceptado'));
  await page.locator('[data-result-dismiss="JOB-2"]').click();assert.equal((await last('dismiss')).job,'JOB-2');
+ // Projects: the owner picks a folder, names its test command and adds it; a project can be removed.
+ assert((await page.locator('#results-projects').textContent()).includes('Portal · portal'));
+ await page.locator('#project-pick').click();await answer(await last('pickFolder'),{result:{repo:'',name:''}});
+ assert.equal(await page.locator('#project-form').count(),0,'closing the folder picker adds nothing');
+ await page.locator('#project-pick').click();await answer(await last('pickFolder'),{result:{repo:'/work/shop',name:'shop'}});
+ assert.equal(await page.locator('#project-folder').textContent(),'/work/shop');assert.equal(await page.locator('#project-name').inputValue(),'shop');
+ await page.locator('#project-name').fill('Shop');await page.locator('#project-test').fill('npm test');await page.locator('#project-form button.primary').click();
+ const add=await last('addProject');assert.deepEqual([add.repo,add.name,add.test],['/work/shop','Shop','npm test']);
+ await answer(add,{error:'That folder is not a git repository.'});
+ assert.equal(await page.locator('#results-status').textContent(),'That folder is not a git repository.');assert.equal(await page.locator('#project-test').inputValue(),'npm test','a refused project keeps what was typed');
+ await page.locator('#project-form button.primary').click();await answer(await last('addProject'),{result:{project:{id:'shop',name:'Shop'}}});
+ assert.equal(await page.locator('#results-status').textContent(),'Proyecto añadido: Shop.');assert.equal(await page.locator('#project-form').count(),0);
+ await answer(await last('list'),{result:{jobs,projects:[{id:'portal',name:'Portal'},{id:'shop',name:'Shop'}]}});
+ await page.locator('[data-project-remove="shop"]').click();assert.equal((await last('removeProject')).project,'shop');
  await page.locator('#results-close').click();assert(!(await page.locator('#results-dialog').isVisible()));
  assert.deepEqual(errors,[]);
- console.log('PASS results inbox: grouped jobs, count, summary, report and screenshots on demand, accept and dismiss, refused merge');
+ console.log('PASS results inbox: grouped jobs, count, summary, report and screenshots on demand, accept and dismiss, refused merge, project added and removed');
 }finally{await browser.close()}

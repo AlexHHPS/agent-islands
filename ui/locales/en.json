@@ -1383,5 +1383,15 @@
   "La fábrica no pudo completar la petición.": "The factory could not complete the request.",
   "Informe": "Report",
   "Capturas": "Screenshots",
-  "Ampliar o reducir la captura": "Enlarge or shrink the screenshot"
+  "Ampliar o reducir la captura": "Enlarge or shrink the screenshot",
+  "Quitar": "Remove",
+  "Comando de pruebas": "Test command",
+  "npm test": "npm test",
+  "La fábrica trabaja en ramas aparte y ejecuta este comando para comprobar cada resultado.": "The factory works on separate branches and runs this command to check each result.",
+  "Añadir proyecto…": "Add project…",
+  "Proyectos": "Projects",
+  "Proyecto añadido: {0}.": "Project added: {0}.",
+  "Proyecto quitado. Su carpeta y sus ramas siguen como estaban.": "Project removed. Its folder and branches stay as they were.",
+  "Ese proyecto no existe.": "That project does not exist.",
+  "Elegir carpeta": "Choose folder"
 }
