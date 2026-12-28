@@ -263,7 +263,7 @@ export class FeedbackSessions{
  }
  async open(v){
   const projectId=clean(v.projectId,200);check(projectId,t('Elige el proyecto del feedback.'));this.admit();
-  const record={id:randomUUID(),schemaVersion:1,projectId,projectName:clean(v.projectName,200)||projectId,platform:v.platform,target:this.target(v),requestId:clean(v.requestId,80)||null,state:'open',items:[],counter:0,createdAt:stamp()};
+  const record={id:randomUUID(),schemaVersion:1,projectId,projectName:clean(v.projectName,200)||projectId,platform:v.platform,target:this.target(v),requestId:clean(v.requestId,80)||null,mode:v.mode==='live'?'live':'rounds',round:0,rounds:[],state:'open',items:[],counter:0,createdAt:stamp()};
   this.save(record);this.start(record,()=>{this.service.remove('feedback',record.id);rmSync(this.directory(record.id),{recursive:true,force:true})});
   return this.settle(record.id);
  }
@@ -322,21 +322,31 @@ export class FeedbackSessions{
  }
  edit(v){
   const record=this.record(v.id);check(['open','draft','ready'].includes(record.state),t('Esta sesión de feedback ya se envió.'));
-  const item=record.items.find(i=>i.id===v.itemId);check(item,t('Esa nota ya no existe.'));
+  const item=record.items.find(i=>i.id===v.itemId);check(item,t('Esa nota ya no existe.'));check(!item.round,t('Esa nota ya se envió a la fábrica.'));
   if(v.remove){const dir=this.directory(record.id);for(const file of [item.shot,item.crop,join('.thumbs',item.id+'.jpg')])rmSync(join(dir,file),{force:true});this.save({...record,items:record.items.filter(i=>i!==item)})}
   else{const note=clean(v.text,2000);check(note,t('Escribe el comentario.'));this.save({...record,items:record.items.map(i=>i===item?{...i,text:note}:i)})}
   return {session:this.describe(this.record(record.id))};
  }
- /** Writes the folder a job reads: feedback.json, a readable FEEDBACK.md and the images of every note. */
+ /** Writes the folder a job reads: feedback.json, a readable FEEDBACK.md and the images of the notes not sent yet. One call is one round. */
  finish(v){
-  const record=this.record(v.id);check(['open','draft','ready'].includes(record.state),t('Esta sesión de feedback ya se envió.'));check(record.items.length,t('Añade al menos una nota antes de enviar.'));
+  const record=this.record(v.id);check(['open','draft','ready'].includes(record.state),t('Esta sesión de feedback ya se envió.'));
+  const fresh=record.items.filter(item=>!item.round),round=(record.round||0)+1;check(fresh.length,t('Añade al menos una nota antes de enviar.'));
   const dir=this.directory(record.id),summary=clean(v.summary,4000),where=record.platform==='web'?record.target.url:[record.target.name,record.target.app].filter(Boolean).join(' · ');
-  const items=record.items.map((item,index)=>({n:index+1,text:item.text,crop:item.crop,shot:item.shot,rect:item.rect,screen:item.screen,label:item.label}));
-  const manifest={schemaVersion:1,id:record.id,projectId:record.projectId,platform:record.platform,target:where,summary,createdAt:new Date(record.createdAt*1000).toISOString(),items};
+  const items=fresh.map(item=>({n:record.items.indexOf(item)+1,text:item.text,crop:item.crop,shot:item.shot,rect:item.rect,screen:item.screen,label:item.label}));
+  const manifest={schemaVersion:1,id:record.id,round,projectId:record.projectId,platform:record.platform,target:where,summary,createdAt:new Date(record.createdAt*1000).toISOString(),items};
   writeFileSync(join(dir,'feedback.json'),JSON.stringify(manifest,null,1)+'\n',{mode:0o600});
   writeFileSync(join(dir,'FEEDBACK.md'),['# Feedback · '+record.projectName,'',record.platform+' · '+where,...(summary?['',summary]:[]),...items.flatMap(i=>['','## '+i.n+'. '+(i.label||record.platform),'','![]('+i.crop+')','',i.text,'','Screen: '+i.shot+(i.rect?' · region x='+i.rect.x+' y='+i.rect.y+' '+i.rect.width+'×'+i.rect.height+' of '+i.screen.width+'×'+i.screen.height:' (whole screen)')])].join('\n')+'\n',{mode:0o600});
-  this.save({...record,state:'ready',summary});
-  return {session:this.describe(this.record(record.id)),dir,notes:items.length};
+  this.save({...record,state:'ready',summary,pending:{round,ids:fresh.map(item=>item.id),numbers:Object.fromEntries(fresh.map(item=>[item.id,record.items.indexOf(item)+1]))}});
+  return {session:this.describe(this.record(record.id)),dir,notes:items.length,round};
+ }
+ /** The factory took a round: its notes are marked, and the session goes on while its product is open. */
+ sent(v){
+  const record=this.record(v.id),pending=record.pending;check(pending&&pending.round===Number(v.round),t('Esa ronda de feedback no está preparada.'));
+  // The factory says which notes it took: a round sent twice is the one it already had, not what was added since.
+  const taken=Array.isArray(v.taken)?v.taken.map(Number):null;
+  const items=record.items.map((item,index)=>pending.ids.includes(item.id)&&(!taken||taken.includes(pending.numbers?.[item.id]??index+1))?{...item,round:pending.round}:item),jobId=clean(v.jobId,40)||null;
+  this.save({...record,items,pending:null,round:pending.round,rounds:[...(record.rounds||[]),{round:pending.round,jobId}],jobId,state:this.live.has(record.id)?'open':items.some(item=>!item.round)?'draft':'sent'});
+  return {session:this.describe(this.record(record.id))};
  }
  async disconnect(id,state){
   const s=this.live.get(id);
@@ -348,11 +358,13 @@ export class FeedbackSessions{
   // A product that is still opening is closed as soon as it is there.
   if(entry&&!entry.done){entry.cancelled={...v};return {closed:true,state:'closing'}}
   if(v.sent){await this.disconnect(record.id,'sent');this.save({...this.record(record.id),jobId:clean(v.jobId,40)||null});return {closed:true,state:'sent'}}
+  // A session whose every note reached the factory is done.
+  if(record.rounds?.length&&!v.discard&&record.items.every(item=>item.round)){await this.disconnect(record.id,'sent');return {closed:true,state:'sent'}}
   // Closing with notes keeps them as a draft; discarding, or closing with none, removes the session.
   if(v.discard||!record.items.length){await this.disconnect(record.id);this.service.remove('feedback',record.id);rmSync(this.directory(record.id),{recursive:true,force:true});return {closed:true,state:'discarded'}}
   await this.disconnect(record.id,record.state==='ready'?'ready':'draft');return {closed:true,state:'draft'};
  }
- list(){return {sessions:this.service.all('feedback').filter(r=>['open','draft','ready'].includes(r.state)).slice(0,20).map(r=>({id:r.id,projectId:r.projectId,projectName:r.projectName,platform:r.platform,target:r.target,state:r.state,notes:r.items.length,live:this.live.has(r.id)||this.opening.has(r.id),updatedAt:r.updatedAt}))}}
+ list(){return {sessions:this.service.all('feedback').filter(r=>['open','draft','ready'].includes(r.state)).slice(0,20).map(r=>({id:r.id,projectId:r.projectId,projectName:r.projectName,platform:r.platform,mode:r.mode||'rounds',target:r.target,state:r.state,notes:r.items.length,live:this.live.has(r.id)||this.opening.has(r.id),updatedAt:r.updatedAt}))}}
  async dispatch(method,v){
   if(method==='feedback.targets')return this.targets();
   if(method==='feedback.apps')return this.apps(v);
@@ -363,6 +375,7 @@ export class FeedbackSessions{
   if(method==='feedback.wait')return this.settle(v.id);
   if(method==='feedback.edit')return this.lock(v.id,()=>this.edit(v));
   if(method==='feedback.finish')return this.lock(v.id,()=>this.finish(v));
+  if(method==='feedback.sent')return this.lock(v.id,()=>this.sent(v));
   if(method==='feedback.close')return this.lock(v.id,()=>this.close(v));
   const s=this.session(v.id);
   // Asking for the screen means no note is being written; holding one keeps the frame it is about.

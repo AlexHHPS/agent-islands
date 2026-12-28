@@ -21,7 +21,7 @@ Agent Islands is a native macOS app with a bundled web interface. It runs withou
 | `qa/service.mjs` | SQLite records, profile auth, recipes, suites, leases and MCP |
 | `qa/browser.mjs` | Chromium control, captures, recordings and reference files |
 | `qa/feedback.mjs` | Feedback sessions on web pages, iOS simulators and Android emulators: live screen, notes with crops, folder for the factory |
-| `factory/server/feedback.mjs` | Checks a feedback folder, stages its images for the job's workspace and writes the job's prompt |
+| `factory/server/feedback.mjs` | Checks a feedback folder, stages its images for the job's workspace and writes the job's prompt, for a round or for a turn of a live session |
 | `ui/` | Plain JS/CSS, xterm terminals and SVG island scenes |
 | `tests/` | Fixture-based native, PTY, UI and browser integration checks |
 

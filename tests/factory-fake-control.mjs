@@ -60,6 +60,13 @@ export class FakeControl{
     if(!this.hold)setTimeout(()=>this.complete(s.sessionId),50);
     return;
    }
+   case 'session.send':
+    if(!session)return fail('not_found','unknown session');
+    if(session.state==='running')return fail('busy','The session is still working on a turn.');
+    session.state='running';this.emit(session,'message',{role:'user',text:request.prompt});
+    if(!this.hold)setTimeout(()=>this.complete(session.sessionId),50);
+    return ok({sessionId:session.sessionId,state:'running'});
+   case 'session.resume':return session?ok({sessionId:session.sessionId,state:session.state}):fail('not_found','unknown session');
    case 'session.subscribe':
     if(!session)return fail('not_found','unknown session');
     session.subscribers.add(socket);socket.on('close',()=>session.subscribers.delete(socket));

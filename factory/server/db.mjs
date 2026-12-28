@@ -16,6 +16,11 @@ CREATE TABLE notification_outbox(id INTEGER PRIMARY KEY AUTOINCREMENT,job_id INT
 `,'ALTER TABLE jobs ADD COLUMN profile TEXT;','ALTER TABLE jobs ADD COLUMN review TEXT;',`
 ALTER TABLE jobs ADD COLUMN input_dir TEXT;
 CREATE TABLE feedback_sessions(id TEXT PRIMARY KEY,project_id TEXT NOT NULL,platform TEXT NOT NULL,target TEXT NOT NULL,channel TEXT NOT NULL,source_message_id TEXT NOT NULL,principal TEXT NOT NULL REFERENCES principals(id),state TEXT NOT NULL,job_id INTEGER REFERENCES jobs(id),created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+`,`
+ALTER TABLE jobs ADD COLUMN live INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE jobs ADD COLUMN live_closed INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE jobs ADD COLUMN after_job INTEGER REFERENCES jobs(id);
+CREATE TABLE feedback_rounds(feedback_id TEXT NOT NULL,round INTEGER NOT NULL,job_id INTEGER NOT NULL REFERENCES jobs(id),mode TEXT NOT NULL,state TEXT NOT NULL,prompt TEXT NOT NULL,input_dir TEXT,notes TEXT NOT NULL,reply TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(feedback_id,round));
 `];
 
 export function openDatabase(file){

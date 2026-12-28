@@ -2,7 +2,7 @@
 // A feedback session: the owner uses the product (a web page, the iOS simulator or the Android emulator) inside this
 // window, marks a piece of the screen and writes what to change, as many times as needed. Sending turns the notes
 // and their images into one job of the local factory. Nothing leaves this Mac.
-var feedback={session:null,frame:null,mode:'use',platform:'web',projects:[],targets:null,request:null,queued:null,composing:false,rect:null,sending:false},feedbackPending=new Map(),feedbackLoop=0,feedbackOpening=0,feedbackDrag=null,feedbackActions=Promise.resolve(),feedbackWheel=null;
+var feedback={session:null,frame:null,mode:'use',platform:'web',projects:[],targets:null,request:null,queued:null,composing:false,rect:null,sending:false,work:'rounds',progress:null,sends:Promise.resolve(),watching:0},feedbackPending=new Map(),feedbackLoop=0,feedbackOpening=0,feedbackDrag=null,feedbackActions=Promise.resolve(),feedbackWheel=null;
 const feedbackDialog=document.createElement('dialog');feedbackDialog.id='feedback-dialog';feedbackDialog.dataset.slot='feedback';
 feedbackDialog.innerHTML=ht`<div class="dialog-heading"><h2>Sesión de feedback</h2><span id="feedback-where"></span><button type="button" id="feedback-close" class="icon-button" aria-label="Cerrar la sesión de feedback" title="Cerrar la sesión de feedback">${icon('close')}</button></div><p id="feedback-status" role="status" hidden></p>
 <div id="feedback-setup"><form id="feedback-form"><p class="fb-lead">Abre tu producto, marca un trozo de pantalla y escribe qué cambiarías. Al enviar, la fábrica hace los cambios.</p>
@@ -10,13 +10,14 @@ feedbackDialog.innerHTML=ht`<div class="dialog-heading"><h2>Sesión de feedback<
 <div id="feedback-platforms" class="fb-segment" role="group" aria-label="Dónde lo vas a probar"><button type="button" data-feedback-platform="web" aria-pressed="true">${icon('globe')}<span>Web</span></button><button type="button" data-feedback-platform="ios" aria-pressed="false">${icon('mobile')}<span>iOS</span></button><button type="button" data-feedback-platform="android" aria-pressed="false">${icon('tablet')}<span>Android</span></button></div>
 <div id="feedback-web-fields"><label for="feedback-url">Dirección web</label><input id="feedback-url" type="url" placeholder="http://localhost:3000" autocomplete="off" spellcheck="false"><label class="check-line"><input id="feedback-mobile" type="checkbox">Verla con tamaño de móvil</label></div>
 <div id="feedback-device-fields" hidden><label for="feedback-device">Dispositivo</label><select id="feedback-device"></select><label for="feedback-app">Aplicación instalada (opcional)</label><input id="feedback-app" list="feedback-apps" placeholder="com.ejemplo.app" autocomplete="off" spellcheck="false"><datalist id="feedback-apps"></datalist><p class="fb-hint" id="feedback-device-hint"></p></div>
+<fieldset id="feedback-works" class="fb-works"><legend>Cómo trabaja la fábrica</legend><label class="fb-work"><input type="radio" name="feedback-work" value="live"><span><strong>En vivo</strong><small>Cada nota llega al agente en cuanto la guardas y él trabaja mientras sigues. Al terminar tienes un único resultado.</small></span></label><label class="fb-work"><input type="radio" name="feedback-work" value="rounds" checked><span><strong>Por rondas</strong><small>Reúnes notas y las envías cuando quieras. Cada envío parte del resultado del anterior.</small></span></label></fieldset>
 <div class="operations-actions"><button class="primary" type="submit" id="feedback-start">Empezar sesión</button></div></form><div id="feedback-drafts"></div></div>
 <div id="feedback-session" hidden><div class="fb-main"><div class="fb-toolbar" role="toolbar" aria-label="Herramientas de la sesión"><div class="fb-segment" id="feedback-modes" role="group" aria-label="Qué hace el ratón"><button type="button" data-feedback-mode="use" aria-pressed="true" title="Usar el producto · U">${icon('pointer')}<span>Usar</span></button><button type="button" data-feedback-mode="capture" aria-pressed="false" title="Marcar un trozo de pantalla · C">${icon('camera')}<span>Capturar</span></button></div>
 <button type="button" id="feedback-whole" class="fb-tool">Anotar toda la pantalla</button><button type="button" id="feedback-back" class="icon-button" title="Atrás" aria-label="Atrás">${icon('back')}</button><form id="feedback-address-form"><label class="sr-only" for="feedback-address">Dirección de la página</label><input id="feedback-address" type="url" placeholder="https://…" autocomplete="off" spellcheck="false"></form></div>
 <div id="feedback-stage"><img id="feedback-frame" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Producto en vivo" tabindex="0" draggable="false"><div id="feedback-selection" hidden></div>
 <form id="feedback-note-form" hidden><label class="sr-only" for="feedback-note">Qué cambiarías en este trozo</label><textarea id="feedback-note" rows="3" maxlength="2000" placeholder="¿Qué cambiarías aquí?"></textarea><div class="fb-note-actions"><button type="button" id="feedback-note-cancel">Cancelar</button><button class="primary" type="submit">Añadir nota</button></div></form></div>
 <p class="fb-hint" id="feedback-hint"></p></div>
-<aside id="feedback-rail" aria-label="Notas de esta sesión"><h3><span>Notas</span><span class="nav-count" id="feedback-count"></span></h3><div id="feedback-notes"></div><label for="feedback-summary">Comentario general (opcional)</label><textarea id="feedback-summary" rows="2" maxlength="4000"></textarea><button type="button" class="primary" id="feedback-send" disabled>Enviar a la fábrica</button></aside></div>
+<aside id="feedback-rail" aria-label="Notas de esta sesión"><h3><span>Notas</span><span class="nav-count" id="feedback-count"></span></h3><div id="feedback-notes"></div><label for="feedback-summary" id="feedback-summary-label">Comentario general (opcional)</label><textarea id="feedback-summary" rows="2" maxlength="4000"></textarea><button type="button" class="primary" id="feedback-send" disabled>Enviar a la fábrica</button><button type="button" id="feedback-end" hidden>Terminar sesión</button></aside></div>
 <div id="feedback-sent" hidden><h3 id="feedback-sent-title"></h3><p id="feedback-sent-text"></p><div class="operations-actions"><button type="button" id="feedback-again">Otra sesión</button><button type="button" class="primary" id="feedback-results">Ver resultados</button></div></div>`;
 document.body.append(feedbackDialog);
 const feedbackButton=document.createElement('button');feedbackButton.id='open-feedback';feedbackButton.type='button';feedbackButton.innerHTML=ht`${icon('camera')}<span>Feedback</span>`;I18n.attribute(feedbackButton,'title',()=>I18n.t('Sesión de feedback'));feedbackButton.onclick=()=>openFeedback();$('#sidebar-tools').append(feedbackButton);
@@ -38,6 +39,8 @@ function feedbackPlatformName(platform){return ({web:'Web',ios:'iOS',android:'An
 function feedbackRemembered(){try{return JSON.parse(localStorage.getItem('islands.feedbackTargets'))||{}}catch{return {}}}
 function feedbackRemember(projectId,target){const all=feedbackRemembered();all[projectId]={...all[projectId],[target.platform]:target,last:target.platform};localStorage.setItem('islands.feedbackTargets',JSON.stringify(all))}
 
+function feedbackSetWork(work){feedback.work=work==='live'?'live':'rounds';$$('[name="feedback-work"]').forEach(input=>{input.checked=input.value===feedback.work;input.closest('.fb-work').classList.toggle('selected',input.checked)})}
+$$('[name="feedback-work"]').forEach(input=>input.onchange=()=>{feedbackSetWork(input.value);localStorage.setItem('islands.feedbackWork',feedback.work)});
 function feedbackDevices(){return feedback.targets?.[feedback.platform]?.devices||[]}
 function feedbackRenderDevices(wanted){
  const devices=feedbackDevices(),select=$('#feedback-device'),info=feedback.targets?.[feedback.platform];
@@ -68,7 +71,7 @@ function feedbackRenderDrafts(sessions){
 // The setup shows the factory's projects, the devices of this Mac and the sessions that were left unsent.
 async function openFeedback(prefill){
  if(feedback.session&&!prefill){if(!feedbackDialog.open)feedbackDialog.showModal();feedbackView('session');feedbackStartLive();return}
- feedback.request=prefill?.requestId||null;feedback.requestUrl=prefill?.url||'';feedbackView('setup');feedbackStatus('');if(!feedbackDialog.open)feedbackDialog.showModal();
+ feedback.request=prefill?.requestId||null;feedback.requestUrl=prefill?.url||'';feedbackSetWork(prefill?.mode||localStorage.getItem('islands.feedbackWork'));feedbackView('setup');feedbackStatus('');if(!feedbackDialog.open)feedbackDialog.showModal();
  if(!native){if(!preview)toast(I18n.t('Disponible en la aplicación de macOS.'));return}
  $('#feedback-start').disabled=true;
  try{
@@ -100,14 +103,15 @@ $('#feedback-form').onsubmit=e=>{
  const target=feedback.platform==='web'?{platform:'web',url:$('#feedback-url').value.trim(),viewport:$('#feedback-mobile').checked?'mobile':'desktop'}:{platform:feedback.platform,device:device?.id||'',deviceName:device?.name||'',app:$('#feedback-app').value.trim(),...(feedback.request&&feedback.requestUrl?{url:feedback.requestUrl}:{})};
  if(feedback.platform!=='web'&&!device){feedbackStatus(I18n.t('Elige un dispositivo.'),true);return}
  feedbackRemember(project.id,target);
- feedbackBegin('feedback.open',{...target,projectId:project.id,projectName:project.name,...(feedback.request?{requestId:feedback.request}:{})});
+ feedbackBegin('feedback.open',{...target,mode:feedback.work,projectId:project.id,projectName:project.name,...(feedback.request?{requestId:feedback.request}:{})});
 };
 $$('[data-feedback-platform]').forEach(b=>b.onclick=()=>feedbackSetPlatform(b.dataset.feedbackPlatform));
 $('#feedback-project').onchange=()=>feedbackSetPlatform(feedbackRemembered()[$('#feedback-project').value]?.last||feedback.platform);
 $('#feedback-device').onchange=()=>feedbackLoadApps();
 
 function feedbackEnter(frame){
- const s=feedback.session;feedbackView('session');feedbackStatus('');feedback.composing=false;feedback.rect=null;$('#feedback-note-form').hidden=true;$('#feedback-selection').hidden=true;$('#feedback-summary').value=s.summary||'';
+ const s=feedback.session;feedbackView('session');feedbackStatus('');feedback.composing=false;feedback.rect=null;$('#feedback-note-form').hidden=true;$('#feedback-selection').hidden=true;$('#feedback-summary').value=s.summary||'';feedback.progress=null;feedback.sends=Promise.resolve();
+ const live=s.mode==='live';$('#feedback-summary').hidden=live;$('#feedback-summary-label').hidden=live;feedbackWatch();
  I18n.bind($('#feedback-where'),'textContent',()=>s.projectName+' · '+feedbackPlatformName(s.platform));
  $('#feedback-address-form').hidden=s.platform!=='web';$('#feedback-back').hidden=!s.interactive;$('#feedback-modes').hidden=!s.interactive;
  I18n.bind($('#feedback-hint'),'textContent',()=>s.interactive?I18n.t('Usa el producto con normalidad. Para dejar una nota mantén pulsado Control y arrastra sobre el trozo de pantalla; Control y un clic anota la pantalla entera.'):I18n.t('Navega en la ventana del Simulador. Aquí arrastra sobre el trozo de pantalla que quieras comentar.'));
@@ -150,7 +154,7 @@ $('#feedback-note-cancel').onclick=feedbackCancelNote;
 $('#feedback-note').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('#feedback-note-form').requestSubmit()}else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();feedbackCancelNote()}};
 $('#feedback-note-form').onsubmit=async e=>{
  e.preventDefault();const text=$('#feedback-note').value.trim();if(!text||!feedback.session||feedback.saving)return;const submit=e.target.querySelector('button.primary');submit.disabled=true;feedback.saving=true;
- try{const result=await feedbackRPC('feedback.note',{id:feedback.session.id,seq:feedback.frame.seq,text,...(feedback.rect?{rect:feedback.rect}:{})});feedback.session=result.session;feedbackCancelNote();feedbackRenderNotes();if(feedback.session.interactive)feedbackSetMode('use');feedbackStatus('')}
+ try{const result=await feedbackRPC('feedback.note',{id:feedback.session.id,seq:feedback.frame.seq,text,...(feedback.rect?{rect:feedback.rect}:{})});feedback.session=result.session;feedbackCancelNote();feedbackRenderNotes();if(feedback.session.interactive)feedbackSetMode('use');feedbackStatus('');if(feedback.session.mode==='live')feedbackSendRound().catch(error=>feedbackStatus(error.message,true))}
  catch(error){feedbackStatus(error.message,true)}finally{submit.disabled=false;feedback.saving=false}
 };
 $('#feedback-whole').onclick=()=>feedbackCompose(null);
@@ -199,34 +203,76 @@ feedbackDialog.addEventListener('keydown',e=>{
  if(!typing&&e.key.toLowerCase()==='c'){e.preventDefault();feedbackSetMode('capture');$('#feedback-frame').focus()}
 });
 
+// What the factory is doing with a note: its round's state, and in a live session what the agent answered.
+function feedbackNoteState(item){
+ if(!item.round)return feedback.session.mode==='live'?{label:I18n.t('Enviando…'),tone:'queued'}:null;
+ const round=feedback.progress?.rounds?.find(r=>r.round===item.round),job=round?.job.id||feedback.session.rounds?.find(r=>r.round===item.round)?.jobId||'';
+ const label=({queued:I18n.t('En cola'),working:I18n.t('Trabajando'),done:I18n.t('Hecho'),failed:I18n.t('Falló'),cancelled:I18n.t('Cancelado'),blocked:I18n.t('Bloqueado')})[round?.state]||I18n.t('Enviada');
+ return {label:feedback.session.mode==='live'?label:I18n.t('Ronda {0}',item.round)+' · '+label,tone:round?.state||'queued',job,reply:feedback.session.mode==='live'?round?.reply||'':''};
+}
 function feedbackRenderNotes(){
- const items=feedback.session?.items||[];$('#feedback-count').textContent=items.length?String(items.length):'';
- $('#feedback-send').disabled=!items.length||feedback.sending;I18n.bind($('#feedback-send'),'textContent',()=>feedback.sending?I18n.t('Enviando…'):I18n.t('Enviar a la fábrica'));
- $('#feedback-notes').innerHTML=items.length?items.map((item,index)=>ht`<article class="fb-note" data-feedback-note="${esc(item.id)}"><div class="fb-note-head"><b>${index+1}</b><small>${esc(item.label||'')}</small><button type="button" class="icon-button quiet-action" data-feedback-remove="${esc(item.id)}" title="Quitar la nota" aria-label="Quitar la nota">${icon('trash')}</button></div>${item.thumb?'<img src="'+esc(item.thumb)+'" alt="">':''}<textarea rows="2" maxlength="2000" aria-label="Texto de la nota" data-feedback-text="${esc(item.id)}">${esc(item.text)}</textarea></article>`).join(''):ht`<p class="fb-empty">Aún no hay notas. Marca un trozo de pantalla y escribe qué cambiarías.</p>`;
+ const s=feedback.session,items=s?.items||[],fresh=items.filter(i=>!i.round).length,live=s?.mode==='live';$('#feedback-count').textContent=items.length?String(items.length):'';
+ $('#feedback-send').disabled=!fresh||feedback.sending;$('#feedback-send').hidden=live&&!fresh;$('#feedback-end').hidden=!s?.rounds?.length;
+ I18n.bind($('#feedback-send'),'textContent',()=>feedback.sending?I18n.t('Enviando…'):live?I18n.t('Reintentar el envío'):s?.rounds?.length?I18n.t('Enviar otra ronda'):I18n.t('Enviar a la fábrica'));
+ $('#feedback-notes').innerHTML=items.length?items.map((item,index)=>{
+  const state=feedbackNoteState(item);
+  return ht`<article class="fb-note" data-feedback-note="${esc(item.id)}"><div class="fb-note-head"><b>${index+1}</b><small>${esc(item.label||'')}</small>${state?'<span class="fb-state" data-tone="'+esc(state.tone)+'" title="'+esc(state.job||'')+'">'+esc(state.label)+'</span>':''}${item.round?'':'<button type="button" class="icon-button quiet-action" data-feedback-remove="'+esc(item.id)+'" title="'+esc(I18n.t('Quitar la nota'))+'" aria-label="'+esc(I18n.t('Quitar la nota'))+'">'+icon('trash')+'</button>'}</div>${item.thumb?'<img src="'+esc(item.thumb)+'" alt="">':''}<textarea rows="2" maxlength="2000" aria-label="Texto de la nota" data-feedback-text="${esc(item.id)}"${item.round?' readonly':''}>${esc(item.text)}</textarea>${state?.reply?'<p class="fb-reply">'+esc(state.reply)+'</p>':''}</article>`}).join(''):ht`<p class="fb-empty">Aún no hay notas. Marca un trozo de pantalla y escribe qué cambiarías.</p>`;
  const change=async fields=>{try{feedback.session=(await feedbackRPC('feedback.edit',{id:feedback.session.id,...fields})).session;feedbackRenderNotes()}catch(e){feedbackStatus(e.message,true)}};
  $$('[data-feedback-remove]').forEach(b=>b.onclick=()=>change({itemId:b.dataset.feedbackRemove,remove:true}));
- $$('[data-feedback-text]').forEach(area=>area.onchange=()=>{const text=area.value.trim();if(text)change({itemId:area.dataset.feedbackText,text});else area.value=items.find(i=>i.id===area.dataset.feedbackText)?.text||''});
+ $$('[data-feedback-text]:not([readonly])').forEach(area=>area.onchange=()=>{const text=area.value.trim();if(text)change({itemId:area.dataset.feedbackText,text});else area.value=items.find(i=>i.id===area.dataset.feedbackText)?.text||''});
 }
-// Sending writes the session's folder, hands it to the factory as one job and closes the product.
+// One round: the notes not sent yet become a folder, the factory takes it and the notes are marked. Rounds go one after another.
+function feedbackSendRound(){const run=()=>feedbackRound();feedback.sends=feedback.sends.then(run,run);return feedback.sends}
+async function feedbackRound(){
+ const s=feedback.session;if(!s||!s.items.some(i=>!i.round))return null;
+ const ready=await feedbackRPC('feedback.finish',{id:s.id,summary:s.mode==='live'?'':$('#feedback-summary').value});
+ const sent=await feedbackFactory('feedback',{project:s.projectId,dir:ready.dir,mode:s.mode||'rounds',...(s.requestId?{session:s.requestId}:{})});
+ const marked=await feedbackRPC('feedback.sent',{id:s.id,round:ready.round,jobId:sent.job.id,taken:sent.taken});
+ if(feedback.session?.id===s.id){feedback.session=marked.session;feedbackRenderNotes();feedbackWatch()}
+ if(typeof resultsRequest==='function')resultsRequest('list');
+ return {...sent,notes:ready.notes,round:ready.round};
+}
+// While rounds are out, the window asks the factory how they are going and shows it on each note.
+function feedbackWatch(){const token=++feedback.watching;if(native)feedbackWatching(token)}
+async function feedbackWatching(token){
+ while(token===feedback.watching&&feedback.session){
+  const s=feedback.session;
+  if(s.rounds?.length&&feedbackDialog.open&&!document.hidden){
+   try{const progress=await feedbackFactory('feedbackProgress',{feedback:s.id});if(token!==feedback.watching||feedback.session?.id!==s.id)return;
+    // While a note has the focus nothing is redrawn, and the news is kept for the next look.
+    if(JSON.stringify(progress.rounds)!==JSON.stringify(feedback.progress?.rounds)&&!$('#feedback-notes').contains(document.activeElement)){feedback.progress=progress;feedbackRenderNotes()}}catch{}
+  }
+  await feedbackWait(2500);
+ }
+}
 $('#feedback-send').onclick=async()=>{
  const s=feedback.session;if(!s||feedback.sending)return;feedback.sending=true;feedbackRenderNotes();feedbackStatus('');
+ try{const sent=await feedbackSendRound();if(sent&&s.mode!=='live')feedbackStatus(I18n.t('Ronda {0} enviada: {1}. Puedes seguir anotando.',sent.round,sent.job.id))}
+ catch(e){feedbackStatus(e.message,true)}finally{feedback.sending=false;feedbackRenderNotes()}
+};
+// Ending tells a live session's agent to close its work; the jobs of the session wait in Results.
+$('#feedback-end').onclick=async()=>{
+ const s=feedback.session;if(!s||feedback.sending)return;feedback.sending=true;feedbackRenderNotes();feedbackStatus('');
  try{
-  const ready=await feedbackRPC('feedback.finish',{id:s.id,summary:$('#feedback-summary').value});
-  const sent=await feedbackFactory('feedback',{project:s.projectId,dir:ready.dir,...(s.requestId?{session:s.requestId}:{})});
-  await feedbackRPC('feedback.close',{id:s.id,sent:true,jobId:sent.job.id}).catch(()=>{});
-  feedbackLoop++;feedback.session=null;feedback.frame=null;feedback.request=null;feedbackView('sent');
-  I18n.bind($('#feedback-sent-title'),'textContent',()=>I18n.t('Enviado a la fábrica: {0}',sent.job.id));
-  I18n.bind($('#feedback-sent-text'),'textContent',()=>I18n.count('{0} notas',ready.notes)+' · '+s.projectName+'. '+I18n.t('Cuando el trabajo termine lo verás en Resultados para aceptarlo o descartarlo.'));
+  // Every note is in the factory before the session ends: one that could not be sent is tried again, and a refusal keeps the session open.
+  await feedback.sends.catch(()=>{});
+  if(s.mode==='live'&&feedback.session.items.some(i=>!i.round))await feedbackSendRound();
+  if(s.mode==='live')await feedbackFactory('feedbackFinish',{feedback:s.id});
+  const jobs=[...new Set((feedback.session.rounds||[]).map(r=>r.jobId).filter(Boolean))],notes=feedback.session.items.filter(i=>i.round).length;
+  const closed=await feedbackRPC('feedback.close',{id:s.id}).catch(()=>({}));
+  feedbackLoop++;feedback.watching++;feedback.session=null;feedback.frame=null;feedback.request=null;feedbackView('sent');
+  I18n.bind($('#feedback-sent-title'),'textContent',()=>I18n.t('Enviado a la fábrica: {0}',jobs.join(', ')));
+  I18n.bind($('#feedback-sent-text'),'textContent',()=>I18n.count('{0} notas',notes)+' · '+s.projectName+'. '+(closed.state==='draft'?I18n.t('Las notas sin enviar quedan guardadas como borrador.')+' ':'')+I18n.t('Cuando el trabajo termine lo verás en Resultados para aceptarlo o descartarlo.'));
   if(typeof resultsRequest==='function')resultsRequest('list');
- }catch(e){feedbackStatus(e.message,true)}finally{feedback.sending=false;feedbackRenderNotes()}
+ }catch(e){feedbackStatus(e.message,true)}finally{feedback.sending=false;if(feedback.session)feedbackRenderNotes()}
 };
 $('#feedback-again').onclick=()=>openFeedback();
 $('#feedback-results').onclick=()=>{feedbackCloseWindow();if(typeof openResults==='function')openResults()};
 // Closing keeps the notes as a draft. A session someone asked for and left empty is reported as closed.
 async function feedbackLeave(){
- const s=feedback.session,request=feedback.request;feedbackLoop++;feedbackOpening++;feedback.session=null;feedback.frame=null;feedback.request=null;feedback.composing=false;
+ const s=feedback.session,request=feedback.request,sends=feedback.sends;feedbackLoop++;feedbackOpening++;feedback.session=null;feedback.frame=null;feedback.request=null;feedback.composing=false;
  if(!native)return;
- try{if(s){const closed=await feedbackRPC('feedback.close',{id:s.id});if(closed.state==='draft')toast(I18n.t('Las notas quedan guardadas. Vuelve a Feedback para continuar o enviarlas.'));else if(s.requestId)await feedbackFactory('feedbackClose',{session:s.requestId})}else if(request)await feedbackFactory('feedbackClose',{session:request})}catch{}
+ try{if(s){feedback.watching++;await sends.catch(()=>{});if(s.mode==='live')await feedbackFactory('feedbackFinish',{feedback:s.id}).catch(()=>{});const closed=await feedbackRPC('feedback.close',{id:s.id});if(closed.state==='draft')toast(I18n.t('Las notas quedan guardadas. Vuelve a Feedback para continuar o enviarlas.'));else if(closed.state==='sent')toast(I18n.t('La sesión queda en la fábrica. Verás el resultado en Resultados.'));else if(s.requestId)await feedbackFactory('feedbackClose',{session:s.requestId})}else if(request)await feedbackFactory('feedbackClose',{session:request})}catch{}
  const next=feedback.queued;feedback.queued=null;if(next)openFeedback(next);
 }
 // Leaving is done here and not on the dialog's close event, which can arrive after the window was opened again.
@@ -246,11 +292,14 @@ window.receiveNative=message=>{
  if(event==='feedbackRequest')feedbackRequested(data);
 };
 if(preview&&!native&&query.get('screen')==='feedback'){
- const shot='data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" width="390" height="844"><rect width="390" height="844" fill="#faf8f3"/><rect width="390" height="96" fill="#e9eee5"/><g font-family="Arial" fill="#29382b"><text x="24" y="62" font-size="24">Viaje a la costa</text><rect x="24" y="130" width="342" height="150" rx="20" fill="#e4ecdf"/><text x="44" y="176" font-size="20">Casa elegida</text><text x="44" y="210" font-size="15">4 noches, 6 personas</text><rect x="24" y="310" width="342" height="64" rx="16" fill="#42664e"/><text x="120" y="350" font-size="20" fill="white">Confirmar plan</text><text x="24" y="430" font-size="18">Gastos</text><rect x="24" y="450" width="342" height="110" rx="20" fill="#f0ece2"/></g></svg>');
- feedback.projects=[{id:'viajes',name:'Viajes'}];$('#feedback-project').innerHTML=options(feedback.projects);feedbackView('setup');feedbackSetPlatform(query.get('platform')||'web');feedbackDialog.showModal();
+ const shot='data:image/svg+xml;base64,'+btoa(unescape(encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="390" height="844"><rect width="390" height="844" fill="#faf8f3"/><rect width="390" height="96" fill="#e9eee5"/><g font-family="Arial" fill="#29382b"><text x="24" y="62" font-size="24">'+esc(I18n.t('Viaje a la costa'))+'</text><rect x="24" y="130" width="342" height="150" rx="20" fill="#e4ecdf"/><text x="44" y="176" font-size="20">'+esc(I18n.t('Casa elegida'))+'</text><text x="44" y="210" font-size="15">'+esc(I18n.t('4 noches, 6 personas'))+'</text><rect x="24" y="310" width="342" height="64" rx="16" fill="#42664e"/><text x="120" y="350" font-size="20" fill="white">'+esc(I18n.t('Confirmar plan'))+'</text><text x="24" y="430" font-size="18">'+esc(I18n.t('Gastos'))+'</text><rect x="24" y="450" width="342" height="110" rx="20" fill="#f0ece2"/></g></svg>')));
+ feedback.projects=[{id:'viajes',name:'Viajes'}];$('#feedback-project').innerHTML=options(feedback.projects);feedbackView('setup');feedbackSetPlatform(query.get('platform')||'web');feedbackSetWork(query.get('work'));feedbackDialog.showModal();
  if(query.get('state')!=='setup'){
-  feedback.session={id:'preview',projectId:'viajes',projectName:'Viajes',platform:'ios',interactive:false,items:[{id:'a',text:'El botón debería decir «Reservar» y ser más alto',label:'com.ejemplo.viajes',thumb:''},{id:'b',text:'Falta el total por persona en los gastos',label:'com.ejemplo.viajes',thumb:''}]};
-  feedbackEnter({seq:1,image:shot,width:390,height:844,label:'com.ejemplo.viajes'});
+  const work=query.get('work')==='live'?'live':query.get('work')==='rounds'?'rounds':null,notes=[I18n.t('El botón debería decir «Reservar» y ser más alto'),I18n.t('Falta el total por persona en los gastos'),I18n.t('El título se corta en dos líneas')];
+  feedback.session={id:'preview',projectId:'viajes',projectName:'Viajes',platform:'ios',interactive:false,mode:work||'rounds',rounds:work?[{round:1,jobId:'JOB-24'},{round:2,jobId:'JOB-24'}]:[],items:notes.slice(0,work?3:2).map((text,index)=>({id:'abc'[index],text,label:'com.ejemplo.viajes',thumb:work?shot:'',...(work&&(work==='live'||index<2)?{round:work==='live'?index+1:1}:{})}))};
+  if(work)feedback.progress={rounds:work==='live'?[{round:1,state:'done',reply:I18n.t('Hecho: el botón dice «Reservar» y mide 56 puntos de alto.'),job:{id:'JOB-24'}},{round:2,state:'working',reply:'',job:{id:'JOB-24'}},{round:3,state:'queued',reply:'',job:{id:'JOB-24'}}]:[{round:1,state:'done',reply:'',job:{id:'JOB-24'}}]};
+  const kept=feedback.progress;
+  feedbackEnter({seq:1,image:shot,width:390,height:844,label:'com.ejemplo.viajes'});if(kept){feedback.progress=kept;feedbackRenderNotes()}
   if(query.get('state')==='note')$('#feedback-frame').addEventListener('load',()=>feedbackCompose({x:24,y:310,width:342,height:64}),{once:true});
  }
 }

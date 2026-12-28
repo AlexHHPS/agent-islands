@@ -10,7 +10,7 @@ extension AppDelegate {
             throw ManagedSessionError(code: "invalid_request", message: "A feedback session needs requestId, projectId and platform.")
         }
         var request: [String: Any] = ["requestId": id, "projectId": project, "projectName": String((body["projectName"] as? String ?? project).prefix(200)), "platform": platform]
-        for key in ["url", "device", "app"] { if let value = body[key] as? String, !value.isEmpty, value.count <= 2000 { request[key] = value } }
+        for key in ["url", "device", "app", "mode"] { if let value = body[key] as? String, !value.isEmpty, value.count <= 2000 { request[key] = value } }
         DispatchQueue.main.async {
             self.showWindow()
             // A request that arrives while the window is still loading is delivered once it can listen.
@@ -33,6 +33,7 @@ extension AppDelegate {
         var fields: [String: Any] = ["project_id": project, "dir": folder.path]
         if let title = body["title"] as? String, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { fields["title"] = String(title.prefix(200)) }
         if let session = body["session"] as? String, UUID(uuidString: session) != nil { fields["session_id"] = session.lowercased() }
+        if let mode = body["mode"] as? String, ["rounds", "live"].contains(mode) { fields["mode"] = mode }
         if let implementer = body["implementer"] as? String, !implementer.isEmpty { fields["execution"] = ["implementer": implementer] }
         return try? JSONSerialization.data(withJSONObject: fields)
     }

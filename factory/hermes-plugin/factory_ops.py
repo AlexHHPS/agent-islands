@@ -216,6 +216,11 @@ class FactoryOps:
                   if isinstance(args.get(name), str) and args[name].strip()}
         if platform == "web" and "url" not in target:
             raise client.FactoryError("bad_request", "A web feedback session needs the url of the page to open.")
+        mode = args.get("mode")
+        if mode is not None and mode not in ("rounds", "live"):
+            raise client.FactoryError("bad_request", "mode must be rounds or live.")
+        if mode:
+            target["mode"] = mode
         # The job the owner's notes become answers to this message, like a job created from it.
         _key, source_message_id = idempotency_key(caller, {"feedback": project_id, "platform": platform, **target})
         body = {"project_id": project_id, "platform": platform, **target,
