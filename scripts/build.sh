@@ -25,6 +25,8 @@ rsync -a --exclude tests --exclude pytest.ini --exclude __pycache__ --exclude .p
 mkdir -p "$APP/Contents/Resources/licenses"
 cp LICENSE NOTICE THIRD_PARTY_NOTICES.md "$APP/Contents/Resources/licenses/"
 cp config/runtime.json "$APP/Contents/Resources/qa/runtime/manifest.json"
+# The packaged QA service is loaded once with the packaged runtime: a module left out of the bundle stops the build.
+"$APP/Contents/Resources/qa/runtime/bin/node" --disable-warning=ExperimentalWarning --input-type=module -e 'await import(process.argv[1])' "file://$PWD/$(printf %s "$APP" | sed 's/ /%20/g')/Contents/Resources/qa/service.mjs" >/dev/null
 swift native/icon.swift build/AppIcon.png
 for n in 16 32 128 256 512; do
   sips -z "$n" "$n" build/AppIcon.png --out "build/AppIcon.iconset/icon_${n}x${n}.png" >/dev/null
