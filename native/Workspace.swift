@@ -112,6 +112,13 @@ extension AppDelegate {
                 if fm.fileExists(atPath: path), !profiles.contains(where: { $0.id == id }) { profiles.append(HarnessProfile(id: id, name: (harness == "codex" ? "Codex" : "Claude") + " · " + (suffix == "personal" ? "Personal" : "Trabajo"), harness: harness, executable: executable, configRoot: path)) }
             }
         }
+        let home = fm.homeDirectoryForCurrentUser
+        let cli = home.appendingPathComponent(".local/bin/perplexity").path
+        if fm.isExecutableFile(atPath: cli), !profiles.contains(where: { $0.id == "perplexity" }) {
+            var personal = HarnessProfile(id: "perplexity", name: "Perplexity", harness: "perplexity", executable: cli, configRoot: home.appendingPathComponent(".perplexity").path, defaultProfile: true)
+            personal.policy = "ATENCIÓN. Los créditos de Alex caducan el 2027-01-02. Después NO usar Perplexity sin autorización nueva y explícita de Alex. " + personal.policy
+            profiles.append(personal)
+        }
         persistProfiles()
     }
     func persistProfiles() {

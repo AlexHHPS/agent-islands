@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url';
 
 const support=join(homedir(),'Library/Application Support/Agent Islands');
 const here=dirname(fileURLToPath(import.meta.url));
-export const HARNESSES=['claude-code','codex','pi','vibe','hermes'];
+export const HARNESSES=['claude-code','codex','pi','vibe','hermes','perplexity'];
 export const PROFILE=/^[a-z][a-z0-9-]{0,31}$/;
 export const isProfile=value=>typeof value==='string'&&PROFILE.test(value);
 
@@ -25,7 +25,7 @@ function ensureToken(file){
 }
 
 function ensureProjects(file){
- if(!existsSync(file))writeFileSync(file,JSON.stringify({projects:[{id:'factory-demo',name:'Factory demo',repo:join(homedir(),'Brein/projects/factory-demo'),recipes:{test:'node --test'},harnesses:[...HARNESSES],allowedTools:['Read','Edit','Write','Bash(node --test*)']}]},null,1)+'\n',{mode:0o600});
+ if(!existsSync(file))writeFileSync(file,JSON.stringify({projects:[{id:'factory-demo',name:'Factory demo',repo:join(homedir(),'Brein/projects/factory-demo'),recipes:{test:'node --test'},harnesses:HARNESSES.filter(h=>h!=='perplexity'),allowedTools:['Read','Edit','Write','Bash(node --test*)']}]},null,1)+'\n',{mode:0o600});
  return file;
 }
 

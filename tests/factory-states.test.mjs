@@ -31,6 +31,9 @@ const rejects=[
  [body({title:' '}),/title/],
  [[],/JSON object/],
 ];
+const personal={...context,projects:[{id:'factory-demo',harnesses:['perplexity'],harnessProfiles:{perplexity:'perplexity'}}],
+ harnesses:{perplexity:'available'},profiles:[{id:'perplexity',harness:'perplexity'}]};
+assert.deepEqual(validateJobBody(body({execution:{implementer:'perplexity'}}),personal).value.execution,{implementer:'perplexity',profile:'perplexity'});
 const wide={...context,projects:[{id:'factory-demo',harnesses:['vibe','hermes'],profile:'claude-work'}],profiles:[{id:'claude-work',harness:'claude-code'}]};
 assert.deepEqual(validateJobBody(body({execution:{implementer:'vibe'}}),wide).value.execution,{implementer:'vibe',profile:null},'a default profile of another harness does not apply to vibe');
 assert.match(validateJobBody(body({execution:{implementer:'hermes'}}),wide).error.message,/hermes harness is not available/);

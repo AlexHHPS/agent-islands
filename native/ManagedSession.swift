@@ -58,7 +58,7 @@ struct ManagedProfile {
 }
 
 /// The profile harness behind each managed harness; pi, vibe and hermes have no profiles.
-let managedProfileHarness = ["claude-code": "claude", "codex": "codex"]
+let managedProfileHarness = ["claude-code": "claude", "codex": "codex", "perplexity": "perplexity"]
 
 /// The environment a harness starts with under a profile, for interactive and managed sessions alike.
 func profileEnvironment(_ base: [String: String], id: String, harness: String, configRoot: String, defaultProfile: Bool) -> [String: String] {
@@ -84,7 +84,7 @@ struct HarnessRegistration {
     let make: (HarnessContext) -> HarnessAdapter
 }
 
-let managedHarnessNames = ["claude-code", "codex", "pi", "vibe", "hermes"]
+let managedHarnessNames = ["claude-code", "codex", "pi", "vibe", "hermes", "perplexity"]
 
 /// The managed harnesses this build can run. `binary` resolves an executable name to a path or nil;
 /// `environment` is the environment harness processes start with.
@@ -95,6 +95,10 @@ func managedHarnessRegistry(binary: @escaping (String) -> String?, environment: 
         "claude-code": HarnessRegistration(isAvailable: { binary("claude") != nil }, make: { context in ClaudeCodeAdapter(context: context, executable: context.profile?.executable ?? binary("claude") ?? "claude", environment: context.profile?.environment(environment()) ?? environment()) }),
         "codex": HarnessRegistration(isAvailable: { binary("codex") != nil }, make: { context in CodexAdapter(context: context, executable: context.profile?.executable ?? binary("codex") ?? "codex", environment: context.profile?.environment(environment()) ?? environment()) }),
         "pi": HarnessRegistration(isAvailable: { binary("pi") != nil }, make: { context in PiAdapter(context: context, executable: binary("pi") ?? "pi", environment: environment()) }),
+        "perplexity": HarnessRegistration(isAvailable: { binary("perplexity") != nil }, make: { context in
+            let env = environment()
+            return PerplexityAdapter(context: context, executable: context.profile?.executable ?? binary("perplexity") ?? "perplexity", environment: context.profile?.environment(env) ?? env)
+        }),
         "vibe": HarnessRegistration(isAvailable: { binary("vibe") != nil }, make: { context in VibeAdapter(context: context, executable: binary("vibe") ?? "vibe", environment: environment()) }),
         "hermes": HarnessRegistration(isAvailable: { binary("hermes") != nil }, make: { context in HermesAdapter(context: context, executable: binary("hermes") ?? "hermes", environment: environment()) }),
     ]

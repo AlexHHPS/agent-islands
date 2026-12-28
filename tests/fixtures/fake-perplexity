@@ -1,0 +1,23 @@
+#!/usr/bin/env node
+const assert=require('node:assert/strict');
+assert.deepEqual(process.argv.slice(2),['computer','exec','--json','--usage','--effort','low','--timeout','30m']);
+const prompt=require('node:fs').readFileSync(0,'utf8');
+let seq=0;
+function emit(type,data){console.log(JSON.stringify({schema_version:1,seq:++seq,type,...data}))}
+if(/^\d+$/.test(prompt)){
+  emit('error',{code:'fixture',error:'fixture failure'});
+  process.exitCode=Number(prompt);
+}else{
+  const turn_key='t1',item={kind:'step',id:'s1',tool_name:'read',title:'Read README'};
+  process.on('SIGINT',()=>{emit('turn.cancelled',{turn_key,by:'exec'});process.exit(130)});
+  emit('session.started',{thread_id:'00000000-0000-4000-8000-000000000001',target:'here',resumed:false});
+  emit('turn.started',{turn_key});
+  emit('item.started',{turn_key,item:{...item,status:'running'}});
+  if(prompt==='wait')setInterval(()=>{},1000);
+  else{
+    emit('item.completed',{turn_key,item:{...item,status:'completed'}});
+    emit('item.completed',{turn_key,item:{id:'a1',kind:'answer_markdown',markdown:'done: '+prompt}});
+    emit('turn.completed',{turn_key,status:'completed'});
+    emit('turn.usage',{turn_key,credits:42.5,turn_credits:12,estimated:true,stable:true,reads:3});
+  }
+}

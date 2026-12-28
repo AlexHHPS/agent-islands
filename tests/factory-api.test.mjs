@@ -27,7 +27,7 @@ try{
 
  let health=(await api('GET','/v1/health')).body;
  assert.equal(health.daemon_connected,false);
- assert.deepEqual(health.harnesses,{'claude-code':'missing',codex:'missing',pi:'missing',vibe:'missing',hermes:'missing'});
+ assert.deepEqual(health.harnesses,{'claude-code':'missing',codex:'missing',pi:'missing',vibe:'missing',hermes:'missing',perplexity:'missing'});
  assert.match(health.version,/^\d+\.\d+\.\d+/);assert.deepEqual(health.profiles,[]);
  const offline=await api('POST','/v1/jobs',jobBody());
  assert.equal(offline.status,400,'no job while the app is closed');assert.match(offline.body.error.message,/not available/);
