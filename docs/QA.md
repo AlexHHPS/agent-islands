@@ -66,8 +66,8 @@ During a recording, **Añadir nota** stores a timestamped note with its frame.
 
 Open **Feedback** in the sidebar, choose the factory project and the surface: a web address, an iOS simulator or an Android emulator (optionally with the installed app to open). The product is shown live.
 
-- **Use** sends clicks, scrolling and typing to a web page or an Android emulator. An iOS simulator is used in its own Simulator window; the Feedback window follows it.
-- **Capture** (or holding ⌥ while dragging) marks a piece of the screen. Write the note and press Enter; Esc discards it. *Note the whole screen* comments on everything visible.
+- **Use** sends clicks, scrolling and typing to a web page, an Android emulator or an iOS simulator. Touching an iOS simulator needs [AXe](https://github.com/cameroncooke/AXe) (`brew install cameroncooke/axe/axe`, or its release unpacked in `~/Library/Application Support/Agent Islands/tools/axe/`); without it the simulator is used in its own window and the Feedback window follows it.
+- Holding **Control** (or ⌥) turns the pointer into a crosshair: a drag marks a piece of the screen and a click takes the whole screen, and neither reaches the product. **Capture** does the same without holding a key. Write the note and press Enter; Esc discards it. *Note the whole screen* comments on everything visible.
 - Notes can be edited or removed in the list on the right, and a general comment can be added before sending.
 - **Send to the factory** creates one job with every note, its crop and the whole screen. The agent finds them in `.factory-input/` in its workspace; they are never committed. The result waits in Results.
 

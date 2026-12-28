@@ -79,6 +79,16 @@ try{
  await page.mouse.click(...await point(200,400));
  const tap=await next('operations','feedback.action');assert.equal(tap.params.action,'tap');assert(Math.abs(tap.params.x-200)<=2&&Math.abs(tap.params.y-400)<=2);await answer(tap,{result:frame(2)});
  await page.locator('#feedback-frame').press('x');assert.deepEqual((({action,text})=>[action,text])((await next('operations','feedback.action')).params),['text','x'],'typing goes to the product');
+ // Control held: the pointer becomes a crosshair, a drag marks a piece and a click takes the whole screen; nothing reaches the product.
+ const [c1,d1]=await point(100,200),[c2,d2]=await point(300,320);
+ await page.mouse.move(c1,d1);await page.keyboard.down('Control');
+ await page.waitForFunction(()=>document.querySelector('#feedback-dialog').dataset.hold==='capture');
+ await page.mouse.down();await page.mouse.move((c1+c2)/2,(d1+d2)/2);await page.mouse.move(c2,d2);await page.mouse.up();await page.keyboard.up('Control');
+ assert(await page.locator('#feedback-note-form').isVisible(),'Control and a drag start a note');assert(await page.evaluate(()=>!document.querySelector('#feedback-dialog').dataset.hold));
+ await page.locator('#feedback-note').press('Escape');assert(await page.locator('#feedback-note-form').isHidden());
+ await page.keyboard.down('Control');await page.mouse.click(c1,d1);await page.keyboard.up('Control');
+ assert(await page.locator('#feedback-note-form').isVisible(),'Control and a click note the whole screen');await page.locator('#feedback-note').press('Escape');
+ assert.equal(await page.evaluate(()=>window.messages.filter(m=>m.params?.action==='tap').length),1,'captures never reach the product');
  await page.locator('#feedback-back').press('c');assert.equal(await page.locator('[data-feedback-mode="capture"]').getAttribute('aria-pressed'),'true','C starts a capture when the product is not being typed into');
  // Closed with no notes: the session is discarded and whoever asked learns that it was closed.
  await page.locator('#feedback-close').click();

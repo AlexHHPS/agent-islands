@@ -110,7 +110,7 @@ function feedbackEnter(frame){
  const s=feedback.session;feedbackView('session');feedbackStatus('');feedback.composing=false;feedback.rect=null;$('#feedback-note-form').hidden=true;$('#feedback-selection').hidden=true;$('#feedback-summary').value=s.summary||'';
  I18n.bind($('#feedback-where'),'textContent',()=>s.projectName+' · '+feedbackPlatformName(s.platform));
  $('#feedback-address-form').hidden=s.platform!=='web';$('#feedback-back').hidden=!s.interactive;$('#feedback-modes').hidden=!s.interactive;
- I18n.bind($('#feedback-hint'),'textContent',()=>s.interactive?I18n.t('Usa el producto con normalidad. Para dejar una nota pulsa Capturar y arrastra sobre el trozo de pantalla, o arrastra con ⌥ en cualquier momento.'):I18n.t('Navega en la ventana del Simulador. Aquí arrastra sobre el trozo de pantalla que quieras comentar.'));
+ I18n.bind($('#feedback-hint'),'textContent',()=>s.interactive?I18n.t('Usa el producto con normalidad. Para dejar una nota mantén pulsado Control y arrastra sobre el trozo de pantalla; Control y un clic anota la pantalla entera.'):I18n.t('Navega en la ventana del Simulador. Aquí arrastra sobre el trozo de pantalla que quieras comentar.'));
  feedbackSetMode(s.interactive?'use':'capture');feedbackRenderNotes();if(frame)feedbackShow(frame);feedbackStartLive();
 }
 function feedbackSetMode(mode){feedback.mode=mode;feedbackDialog.dataset.mode=mode;$$('[data-feedback-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.feedbackMode===mode)))}
@@ -157,7 +157,9 @@ $('#feedback-whole').onclick=()=>feedbackCompose(null);
 $$('[data-feedback-mode]').forEach(b=>b.onclick=()=>{feedbackSetMode(b.dataset.feedbackMode);$('#feedback-frame').focus()});
 $('#feedback-back').onclick=()=>feedbackAction('back');
 $('#feedback-address-form').onsubmit=e=>{e.preventDefault();const url=$('#feedback-address').value.trim();if(url)feedbackAction('navigate',{url});$('#feedback-frame').focus()};
-$('#feedback-frame').onpointerdown=e=>{if(e.button!==0||!feedback.frame||feedback.composing)return;e.preventDefault();$('#feedback-frame').focus();$('#feedback-frame').setPointerCapture(e.pointerId);feedbackDrag={...feedbackPoint(e),cx:e.clientX,cy:e.clientY,at:Date.now(),moved:false,capture:feedback.mode==='capture'||e.altKey||!feedback.session.interactive}};
+// Control (or ⌥) held while pressing marks a piece of the screen; a plain press goes to the product.
+$('#feedback-frame').oncontextmenu=e=>e.preventDefault();
+$('#feedback-frame').onpointerdown=e=>{if((e.button!==0&&!(e.button===2&&e.ctrlKey))||!feedback.frame||feedback.composing)return;e.preventDefault();$('#feedback-frame').focus();$('#feedback-frame').setPointerCapture(e.pointerId);feedbackDrag={...feedbackPoint(e),cx:e.clientX,cy:e.clientY,at:Date.now(),moved:false,held:e.altKey||e.ctrlKey,capture:feedback.mode==='capture'||e.altKey||e.ctrlKey||!feedback.session.interactive}};
 $('#feedback-frame').onpointermove=e=>{
  if(!feedbackDrag)return;if(Math.hypot(e.clientX-feedbackDrag.cx,e.clientY-feedbackDrag.cy)>6)feedbackDrag.moved=true;
  if(feedbackDrag.capture&&feedbackDrag.moved){const p=feedbackPoint(e);feedbackSelect({x:Math.min(p.x,feedbackDrag.x),y:Math.min(p.y,feedbackDrag.y),width:Math.abs(p.x-feedbackDrag.x),height:Math.abs(p.y-feedbackDrag.y)})}
@@ -166,7 +168,7 @@ $('#feedback-frame').onpointerup=e=>{
  const from=feedbackDrag;feedbackDrag=null;if(!from)return;const p=feedbackPoint(e);
  if(from.capture){
   const rect={x:Math.round(Math.min(p.x,from.x)),y:Math.round(Math.min(p.y,from.y)),width:Math.round(Math.abs(p.x-from.x)),height:Math.round(Math.abs(p.y-from.y))};
-  if(from.moved&&rect.width>=8&&rect.height>=8)feedbackCompose(rect);else{feedbackSelect(null);feedbackStatus(I18n.t('Arrastra para marcar el trozo de pantalla que quieres comentar.'))}
+  if(from.moved&&rect.width>=8&&rect.height>=8)feedbackCompose(rect);else if(from.held&&!from.moved){feedbackSelect(null);feedbackCompose(null)}else{feedbackSelect(null);feedbackStatus(I18n.t('Arrastra para marcar el trozo de pantalla que quieres comentar.'))}
  }else if(from.moved)feedbackAction('swipe',{x1:from.x,y1:from.y,x2:p.x,y2:p.y,ms:Date.now()-from.at});
  else feedbackAction('tap',p);
 };
@@ -186,6 +188,10 @@ $('#feedback-frame').onkeydown=e=>{
  else{const key=(e.metaKey?'Meta+':'')+(e.ctrlKey?'Control+':'')+(e.altKey?'Alt+':'')+(e.shiftKey&&e.key.length>1?'Shift+':'')+e.key;if(/^(?:(?:Control|Meta|Alt|Shift)\+)*(?:Enter|Tab|Escape|Backspace|Delete|Arrow\w+|Home|End|PageUp|PageDown|[acvxz])$/.test(key))feedbackAction('key',{key})}
 };
 $('#feedback-frame').onpaste=e=>{e.preventDefault();if(feedback.mode==='use')feedbackAction('text',{text:e.clipboardData.getData('text/plain')})};
+// While Control or ⌥ is held the pointer shows that pressing will capture.
+const feedbackHold=e=>{const held=(e.ctrlKey||e.altKey)&&e.type!=='blur';if(held)feedbackDialog.dataset.hold='capture';else delete feedbackDialog.dataset.hold};
+for(const type of ['keydown','keyup','blur'])window.addEventListener(type,feedbackHold,true);
+$('#feedback-frame').addEventListener('pointermove',feedbackHold);
 // C starts a capture from anywhere in the window except while typing into the product or a field.
 feedbackDialog.addEventListener('keydown',e=>{
  if($('#feedback-session').hidden||e.metaKey||e.ctrlKey||e.altKey||feedback.composing)return;

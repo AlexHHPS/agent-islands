@@ -50,6 +50,8 @@ fake('adb',[
 ]);
 fake('emulator',['if(a[0]==="-list-avds")console.log("Pixel_Test");else fs.writeFileSync(root+"/emulator-running","1");']);
 fake('open',[]);
+// AXe is optional: it answers only once the test says it is installed.
+fake('axe',['if(!fs.existsSync(root+"/axe-on"))process.exit(1);','if(a.includes("displays"))console.log(JSON.stringify({data:{result:{activeScreen:{scale:2,width:200,height:400}}}}));']);
 const calls=()=>readFileSync(log,'utf8').split('\n').filter(Boolean);
 
 const server=createServer((req,res)=>{res.setHeader('content-type','text/html');res.end('<!doctype html><style>body{margin:0;font:24px sans-serif}#save{position:absolute;left:100px;top:200px;width:300px;height:80px;background:#c33;color:#fff}</style><h1>Viaje a Cádiz</h1><button id="save" onclick="document.querySelector(\'h1\').textContent=\'Guardado\'">Guardar</button>')});
@@ -108,7 +110,14 @@ try{
  assert.equal(ios.session.interactive,false);assert.deepEqual([ios.frame.width,ios.frame.height],[400,800]);assert.equal(ios.session.requestId,'asked-1');
  for(const expected of ['xcrun simctl boot '+UDID,'xcrun simctl bootstatus '+UDID+' -b','open -a Simulator --args -CurrentDeviceUDID '+UDID,'xcrun simctl launch '+UDID+' com.example.trips'])assert(calls().includes(expected),expected);
  await assert.rejects(service.dispatch('feedback.action',{id:ios.session.id,action:'tap',x:10,y:10}),/Simulador/);
- const phone=await service.dispatch('feedback.note',{id:ios.session.id,seq:ios.frame.seq,rect:{x:50,y:100,width:200,height:120},text:'La lista queda cortada'});
+ // With AXe the same simulator is used from the window: touches travel in points, not in the pixels of the capture.
+ writeFileSync(join(root,'axe-on'),'1');const simulator=service.feedback.live.get(ios.session.id).driver;await simulator.touch();
+ assert.equal((await service.dispatch('feedback.get',{id:ios.session.id})).session.interactive,true);
+ await service.dispatch('feedback.action',{id:ios.session.id,action:'tap',x:120,y:300});assert(calls().includes('axe tap -x 60 -y 150 --udid '+UDID));
+ await service.dispatch('feedback.action',{id:ios.session.id,action:'swipe',x1:200,y1:600,x2:200,y2:200,ms:300});assert(calls().includes('axe swipe --start-x 100 --start-y 300 --end-x 100 --end-y 100 --duration 0.3 --udid '+UDID));
+ await service.dispatch('feedback.action',{id:ios.session.id,action:'text',text:'hola mundo'});assert(calls().includes('axe type --stdin --udid '+UDID));
+ await service.dispatch('feedback.action',{id:ios.session.id,action:'key',key:'Enter'});assert(calls().includes('axe key 40 --udid '+UDID));
+ const phone=await service.dispatch('feedback.note',{id:ios.session.id,seq:(await service.dispatch('feedback.frame',{id:ios.session.id,since:0})).seq,rect:{x:50,y:100,width:200,height:120},text:'La lista queda cortada'});
  assert.deepEqual(imageSize(readFileSync(join(phone.session.dir,phone.item.crop))),{width:200,height:120});assert.equal(phone.item.label,'com.example.trips');
 
  // Android: a stopped emulator is started, the app launched, and what the owner does reaches the device.

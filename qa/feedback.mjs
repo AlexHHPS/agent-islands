@@ -25,7 +25,12 @@ function androidTool(relative,name){
  for(const root of [process.env.ANDROID_HOME,process.env.ANDROID_SDK_ROOT,join(homedir(),'Library/Android/sdk')])if(root&&existsSync(join(root,relative)))return join(root,relative);
  return name;
 }
-const tool=name=>process.env['AGENT_ISLANDS_'+name.toUpperCase()]||({xcrun:'/usr/bin/xcrun',sips:'/usr/bin/sips',open:'/usr/bin/open',plutil:'/usr/bin/plutil',adb:androidTool('platform-tools/adb','adb'),emulator:androidTool('emulator/emulator','emulator')})[name];
+// AXe sends touches to an iOS simulator. It is optional: without it a simulator is shown and captured, not used.
+function axeTool(){
+ for(const path of [join(homedir(),'Library/Application Support/Agent Islands/tools/axe/axe'),'/opt/homebrew/bin/axe','/usr/local/bin/axe'])if(existsSync(path))return path;
+ return 'axe';
+}
+const tool=name=>process.env['AGENT_ISLANDS_'+name.toUpperCase()]||({axe:axeTool(),xcrun:'/usr/bin/xcrun',sips:'/usr/bin/sips',open:'/usr/bin/open',plutil:'/usr/bin/plutil',adb:androidTool('platform-tools/adb','adb'),emulator:androidTool('emulator/emulator','emulator')})[name];
 function run(name,args,{timeout=20000,input}={}){
  return new Promise((resolve,reject)=>{
   const child=execFile(tool(name),args.map(String),{timeout,maxBuffer:96*1024*1024,encoding:'buffer'},(error,stdout,stderr)=>{
@@ -90,9 +95,18 @@ class WebTarget{
  async close(){try{await this.context?.storageState({path:this.authFile()});chmodSync(this.authFile(),0o600)}catch{}await this.browser?.close().catch(()=>{})}
 }
 
+// HID usage codes of the keys a session passes on.
+const IOS_KEYS={Enter:40,Escape:41,Backspace:42,Tab:43,Delete:76,ArrowRight:79,ArrowLeft:80,ArrowDown:81,ArrowUp:82};
 class IOSTarget{
- // simctl shows the screen but cannot touch it: the owner uses the Simulator window, and captures and writes here.
- constructor(service,record){Object.assign(this,{service,record,interactive:false,interval:450})}
+ // simctl shows the screen but cannot touch it. With AXe installed the owner uses the app from the window;
+ // without it they use the Simulator window, and capture and write here.
+ constructor(service,record){Object.assign(this,{service,record,interactive:false,interval:450,screen:null})}
+ axe(...args){return run('axe',[...args,'--udid',this.record.target.device],{timeout:15000})}
+ // Touches travel in points; the screen is captured in pixels.
+ async touch(){
+  try{const s=JSON.parse((await run('axe',['--output','json','displays','--udid',this.record.target.device],{timeout:15000})).toString('utf8')).data.result.activeScreen;this.screen=s.scale>0&&s.width>0&&s.height>0?{scale:s.scale,width:s.width,height:s.height}:null}catch{this.screen=null}
+  this.interactive=!!this.screen;
+ }
  static async devices(){
   const listed=JSON.parse((await run('xcrun',['simctl','list','devices','available','-j'])).toString('utf8')).devices||{};
   return Object.entries(listed).flatMap(([runtime,devices])=>devices.map(d=>({id:d.udid,name:d.name,state:d.state==='Booted'?'running':'stopped',detail:runtime.split('.').pop().replace(/^iOS-/,'iOS ').replaceAll('-','.')})));
@@ -108,12 +122,24 @@ class IOSTarget{
   await run('open',['-a','Simulator','--args','-CurrentDeviceUDID',device]).catch(()=>{});
   if(app){check(/^[A-Za-z0-9][A-Za-z0-9.-]{0,154}$/.test(app),t('Identificador de aplicación no válido.'));await run('xcrun',['simctl','launch',device,app],{timeout:60000})}
   if(url)await this.act({action:'navigate',url});
+  await this.touch();
  }
  async shot(file){await run('xcrun',['simctl','io',this.record.target.device,'screenshot','--type=jpeg',file]);return imageSize(readFileSync(file))}
  async label(){return this.record.target.app||this.record.target.name||'iOS'}
  async act(v){
-  check(v.action==='navigate',t('En iOS se navega en la ventana del Simulador; aquí capturas y escribes.'));
-  check(/^[a-z][a-z0-9+.-]*:\/\/\S+$/i.test(v.url||''),t('Dirección no válida.'));await run('xcrun',['simctl','openurl',this.record.target.device,v.url]);
+  const a=v.action;
+  if(a==='navigate'){check(/^[a-z][a-z0-9+.-]*:\/\/\S+$/i.test(v.url||''),t('Dirección no válida.'));await run('xcrun',['simctl','openurl',this.record.target.device,v.url]);return}
+  check(this.interactive,t('En iOS se navega en la ventana del Simulador; aquí capturas y escribes.'));
+  const {scale,width,height}=this.screen,px=value=>Math.max(1,Math.min(width-1,Math.round(value/scale))),py=value=>Math.max(1,Math.min(height-1,Math.round(value/scale)));
+  const swipe=(x1,y1,x2,y2,seconds)=>this.axe('swipe','--start-x',x1,'--start-y',y1,'--end-x',x2,'--end-y',y2,'--duration',seconds);
+  if(a==='tap')await this.axe('tap','-x',px(v.x),'-y',py(v.y));
+  else if(a==='swipe')await swipe(px(v.x1),py(v.y1),px(v.x2),py(v.y2),Math.max(0.1,Math.min(2,(Number(v.ms)||250)/1000)));
+  else if(a==='scroll')await swipe(px(v.x),py(v.y),px(v.x-v.dx),py(v.y-v.dy),0.3);
+  else if(a==='text')await run('axe',['type','--stdin','--udid',this.record.target.device],{timeout:30000,input:typed(v.text,2000)});
+  else if(a==='key'){check(IOS_KEYS[v.key],t('Tecla no admitida.'));await this.axe('key',IOS_KEYS[v.key])}
+  // iOS has no back key: the gesture from the left edge does it.
+  else if(a==='back')await swipe(1,Math.round(height/2),Math.round(width*0.7),Math.round(height/2),0.3);
+  else throw Error(t('Acción no disponible en este destino.'));
  }
  async close(){}
 }
