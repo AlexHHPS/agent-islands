@@ -86,6 +86,8 @@ def _register_tools(ctx: Any, ops: FactoryOps) -> None:
         "job_list": lambda args, **kw: ops.job_list(tool_caller()),
         "job_report": lambda args, **kw: ops.job_report(tool_caller(), args.get("job_id")),
         "capacity": lambda args, **kw: ops.capacity(tool_caller()),
+        "feedback_start": lambda args, **kw: ops.feedback_start(tool_caller(), args),
+        "feedback_status": lambda args, **kw: ops.feedback_status(tool_caller(), args.get("session_id")),
     }
     for schema in schemas.ALL:
         ctx.register_tool(name=schema["name"], toolset=TOOLSET, schema=schema, handler=handlers[schema["name"]],

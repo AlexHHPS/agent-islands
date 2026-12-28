@@ -15,6 +15,10 @@ from urllib.parse import quote
 from . import client, identity
 
 IMPLEMENTERS = ("claude-code", "codex", "pi", "vibe", "hermes")
+FEEDBACK_PLATFORMS = ("web", "ios", "android")
+FEEDBACK_SESSION_RE = re.compile(r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+FEEDBACK_OPENED = ("Agent Islands opened the feedback session on the owner's Mac. The owner uses the product and writes "
+                   "the notes there; when they send them the session gets a job_id. Read it later with feedback_status.")
 JOB_ID_RE = re.compile(r"^JOB-\d+$")
 PROFILE_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 NOT_LINKED = "This account is not linked to the factory."
@@ -198,6 +202,37 @@ class FactoryOps:
 
     def capacity(self, caller: Caller) -> str:
         return self.tool(caller, lambda _p: client.request("GET", "/v1/capacity"))
+
+    def feedback_start(self, caller: Caller, args: Mapping[str, Any]) -> str:
+        return self.tool(caller, lambda principal: self._feedback_start(caller, principal, args))
+
+    def _feedback_start(self, caller: Caller, principal: str, args: Mapping[str, Any]) -> dict[str, Any]:
+        project_id, platform = args.get("project_id"), args.get("platform")
+        if not (isinstance(project_id, str) and project_id.strip()):
+            raise client.FactoryError("bad_request", "project_id is required.")
+        if platform not in FEEDBACK_PLATFORMS:
+            raise client.FactoryError("bad_request", f"platform must be one of {', '.join(FEEDBACK_PLATFORMS)}.")
+        target = {name: args[name].strip() for name in ("url", "device", "app")
+                  if isinstance(args.get(name), str) and args[name].strip()}
+        if platform == "web" and "url" not in target:
+            raise client.FactoryError("bad_request", "A web feedback session needs the url of the page to open.")
+        # The job the owner's notes become answers to this message, like a job created from it.
+        _key, source_message_id = idempotency_key(caller, {"feedback": project_id, "platform": platform, **target})
+        body = {"project_id": project_id, "platform": platform, **target,
+                "source": {"channel": identity.channel_for(caller.surface), "source_message_id": source_message_id,
+                           "principal": principal}}
+        return {"session": client.request("POST", "/v1/feedback-sessions", body)["session"], "message": FEEDBACK_OPENED}
+
+    def feedback_status(self, caller: Caller, session_id: object) -> str:
+        def read(_principal: str) -> dict[str, Any]:
+            if not isinstance(session_id, str) or not FEEDBACK_SESSION_RE.match(session_id):
+                raise client.FactoryError("bad_request", "session_id must be the id feedback_start returned.")
+            session = client.request("GET", f"/v1/feedback-sessions/{session_id}")["session"]
+            # Once the notes are a job, its result is announced in the chat that asked for the session.
+            if caller.surface == "telegram" and caller.chat_id and session.get("job_id"):
+                self._remember_origin(str(session["job_id"]), caller.chat_id)
+            return {"session": session}
+        return self.tool(caller, read)
 
     def _job_tool(self, caller: Caller, job_id: object, run: Callable[[], dict[str, Any]]) -> str:
         def checked(_principal: str) -> dict[str, Any]:

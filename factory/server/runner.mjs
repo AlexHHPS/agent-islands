@@ -7,6 +7,7 @@ import {writeFileSync,mkdirSync,existsSync,realpathSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {TERMINAL_STATES} from './states.mjs';
 import {followSession,untilConnected,BlockedError} from './session-follow.mjs';
+import {placeInput,removeInput,dropInput} from './feedback.mjs';
 
 const HEARTBEAT_MS=5000,INTERRUPT_TIMEOUT_MS=15000,CANCEL_WAIT_MS=2000,CLOSE_TIMEOUT_MS=5000;
 const NO_CHANGES='No changes: the result is the agent\'s report.';
@@ -41,7 +42,7 @@ export class Runner{
 
  async cancel(jobId){
   const row=this.store.jobRow(jobId);
-  if(row.state==='queued')return this.store.transition(jobId,'cancelled',{reason:CANCELLED});
+  if(row.state==='queued'){if(row.input_dir)dropInput(this.config.home,row.input_dir);return this.store.transition(jobId,'cancelled',{reason:CANCELLED})}
   this.store.setCancelRequested(jobId);
   this.store.addEvent(jobId,'cancel_requested',{state:row.state});
   const attempt=this.store.attempt(jobId),session=attempt&&this.store.session(attempt.id);
@@ -57,6 +58,7 @@ export class Runner{
    }
   }
   if(!TERMINAL_STATES.includes(this.store.jobRow(jobId).state))this.store.transition(jobId,'cancelled',{reason:CANCELLED});
+  if(row.input_dir)dropInput(this.config.home,row.input_dir);
   await this.closeSession(jobId);
   return this.store.job(jobId);
  }
@@ -92,7 +94,9 @@ export class Runner{
  }
  run(jobId,resume=false){
   this.abort=new AbortController();
-  this.active={jobId,done:this.drive(jobId,this.abort.signal,resume).finally(()=>this.closeSession(jobId)).finally(()=>{this.active=null;this.abort=null;setImmediate(()=>this.tick())})};
+  this.active={jobId,done:this.drive(jobId,this.abort.signal,resume).finally(()=>this.closeSession(jobId)).finally(()=>{
+   // A finished job no longer needs the copy of its input files.
+   const row=this.store.jobRow(jobId);if(row?.input_dir&&TERMINAL_STATES.includes(row.state))dropInput(this.config.home,row.input_dir);this.active=null;this.abort=null;setImmediate(()=>this.tick())})};
   return this.active.done;
  }
 
@@ -128,6 +132,8 @@ export class Runner{
   const step=this.store.startStep(attempt.id,'prepare');
   const sha=await resolveCommit(project.repo,row.base_commit||project.default_branch||'HEAD');
   await addWorktree(project.repo,this.workspace(attempt),`job/${jobKey(row.id)}`,sha,{signal});
+  // Feedback images travel into the workspace; they are taken out again before anything is committed.
+  if(row.input_dir&&!placeInput(this.config.home,row.input_dir,this.workspace(attempt)))throw new JobFailure('The files of this job are no longer available.');
   this.store.updateAttempt(attempt.id,{baseSha:sha});
   this.store.endStep(step,'done',sha);
  }
@@ -152,6 +158,7 @@ export class Runner{
   if(this.store.jobRow(row.id).cancel_requested){this.store.endStep(step,'cancelled');this.store.transition(row.id,'cancelled',{reason:CANCELLED});return}
   if(result?.status!=='completed')throw new JobFailure(result?.status==='interrupted'?'The agent session was interrupted before finishing.':'The agent session ended with an error.');
   const reported=collectReport(this.workspace(attempt),this.artifactDir(row,attempt));
+  removeInput(this.workspace(attempt));
   const base=this.store.attempt(row.id).base_sha,resultSha=await commitPending(this.workspace(attempt),row.title);
   // A check or a diagnosis changes nothing and is still a result, as long as the agent said what it found.
   if(resultSha===base&&!reported&&!String(result.text??'').trim())throw new JobFailure('The agent finished without changing the project or reporting anything.');

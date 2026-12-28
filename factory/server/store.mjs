@@ -31,7 +31,7 @@ export class FactoryStore{
    const {channel,source_message_id,principal}=input.source;
    const existing=this.get('SELECT * FROM jobs WHERE channel=? AND source_message_id=? AND idempotency_key=?',channel,source_message_id,input.idempotency_key);
    if(existing)return {job:toJob(existing),created:false};
-   const at=now(),{lastInsertRowid}=this.run('INSERT INTO jobs(project_id,title,prompt,base_commit,implementer,profile,state,channel,source_message_id,principal,idempotency_key,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',input.project_id,input.title,input.prompt,input.base_commit??null,input.execution.implementer,input.execution.profile??null,'queued',channel,source_message_id,principal,input.idempotency_key,at,at);
+   const at=now(),{lastInsertRowid}=this.run('INSERT INTO jobs(project_id,title,prompt,base_commit,implementer,profile,state,channel,source_message_id,principal,idempotency_key,input_dir,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',input.project_id,input.title,input.prompt,input.base_commit??null,input.execution.implementer,input.execution.profile??null,'queued',channel,source_message_id,principal,input.idempotency_key,input.input_dir??null,at,at);
    const id=Number(lastInsertRowid);
    this.addEventRaw(id,'created',{state:'queued',project_id:input.project_id,implementer:input.execution.implementer});
    return {job:this.job(id),created:true};
@@ -117,6 +117,12 @@ export class FactoryStore{
  /** Caller wraps this in the transaction that records the resulting state. */
  saveArtifacts(attemptId,artifacts){for(const a of artifacts)this.run('INSERT OR REPLACE INTO artifacts(attempt_id,path,sha256,bytes) VALUES(?,?,?,?)',attemptId,a.path,a.sha256,a.bytes)}
  artifacts(jobId){const a=this.attempt(jobId);return a?this.all('SELECT path,sha256,bytes FROM artifacts WHERE attempt_id=? ORDER BY path',a.id):[]}
+
+ // A feedback session someone asked the owner for: it stays open until the owner sends its notes, which become a job.
+ createFeedbackSession(input){const at=now();this.run('INSERT INTO feedback_sessions VALUES(?,?,?,?,?,?,?,?,?,?,?)',input.id,input.project_id,input.platform,JSON.stringify(input.target),input.source.channel,input.source.source_message_id,input.source.principal,'open',null,at,at);return this.feedbackSession(input.id)}
+ feedbackSessionRow(id){return this.get('SELECT * FROM feedback_sessions WHERE id=?',id)}
+ feedbackSession(id){const r=this.feedbackSessionRow(id);return r&&{id:r.id,project_id:r.project_id,platform:r.platform,state:r.state,job_id:r.job_id?jobKey(r.job_id):null,created_at:r.created_at,updated_at:r.updated_at}}
+ closeFeedbackSession(id,state,jobId=null){this.run("UPDATE feedback_sessions SET state=?,job_id=?,updated_at=? WHERE id=? AND state='open'",state,jobId,now(),id);return this.feedbackSession(id)}
 
  notifications(after=0){return this.all('SELECT n.id,n.job_id,n.state,n.channel,n.source_message_id,n.artifact_count,n.created_at FROM notification_outbox n WHERE n.id>? AND n.acked_at IS NULL ORDER BY n.id LIMIT 200',after).map(n=>({...n,job_id:jobKey(n.job_id)}))}
  ackNotification(id){return this.run('UPDATE notification_outbox SET acked_at=COALESCE(acked_at,?) WHERE id=?',now(),id).changes>0}

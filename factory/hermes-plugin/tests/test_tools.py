@@ -12,7 +12,7 @@ def call(ctx, name, args=None):
 
 def test_registers_its_tools_in_one_toolset(ctx):
     assert set(ctx.tools) == {"project_list", "job_create", "job_get", "job_cancel", "artifact_list",
-                              "job_list", "job_report", "capacity"}
+                              "job_list", "job_report", "capacity", "feedback_start", "feedback_status"}
     assert {t["toolset"] for t in ctx.tools.values()} == {"agent_islands_factory"}
 
 

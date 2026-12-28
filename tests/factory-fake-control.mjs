@@ -78,6 +78,7 @@ export class FakeControl{
     if(this.closeFails)return fail('internal','close failed');
     session.closed=true;return ok({sessionId:session.sessionId,state:'closed'});
    case 'session.list':return ok({sessions:[...this.sessions.values()].map(({sessionId,providerSessionId,jobId,projectRoot,state,seq,closed,profile})=>({sessionId,providerSessionId,jobId,projectRoot,state:closed?'closed':state,seq,profile}))});
+   case 'feedback.open':return this.feedbackRefused?fail('unavailable','The window is not ready.'):ok({accepted:true});
    default:return fail('unknown_op',request.op);
   }
  }

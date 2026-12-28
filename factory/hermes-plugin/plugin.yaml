@@ -12,6 +12,8 @@ provides_tools:
   - job_list
   - job_report
   - capacity
+  - feedback_start
+  - feedback_status
 config_schema:
   identity_links:
     type: dict

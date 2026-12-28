@@ -9,11 +9,14 @@ import {TERMINAL_STATES,ACTIVE_STATES} from './states.mjs';
 import {readUsage,budget,claudeWindows} from '../night/usage.mjs';
 import {mergeResult,ReviewError} from './review.mjs';
 import {addProject,removeProject,publicProject,ProjectError} from './projects.mjs';
+import {readFeedback,stageFeedback,dropInput,feedbackJob,FeedbackError,PLATFORMS} from './feedback.mjs';
+import {randomUUID} from 'node:crypto';
 
 const MAX_BODY=64*1024;
 const digest=value=>createHash('sha256').update(String(value)).digest();
 const authorized=(header,token)=>{const m=/^Bearer (\S+)$/.exec(header||'');return Boolean(m)&&timingSafeEqual(digest(m[1]),digest(token))};
 class HttpError extends Error{constructor(status,code,message){super(message);Object.assign(this,{status,code})}}
+const invalid=message=>({error:{code:'invalid_request',message}});
 const reply=(res,status,body)=>{res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store'});res.end(JSON.stringify(body))};
 const afterParam=url=>{const raw=url.searchParams.get('after')??'0';if(!/^\d{1,15}$/.test(raw))throw new HttpError(400,'invalid_request','after must be a non-negative integer.');return Number(raw)};
 
@@ -57,6 +60,59 @@ export function createApi({store,runner,control,config,projects,principals=()=>[
    const {job,created}=store.createJob(checked.value);
    if(created)setImmediate(()=>runner.tick());
    return [created?201:200,{job}];
+  }],
+  // The owner's feedback session becomes a job: its notes are the prompt and its images go into the job's workspace.
+  ['POST',/^\/v1\/feedback$/,async req=>{
+   const body=await readJson(req),registered=projects(),named=principals();store.syncProjects(registered,named);
+   if(!body||typeof body!=='object'||Array.isArray(body))return [400,invalid('The request body must be a JSON object.')];
+   // A session someone asked for answers to whoever asked; one the owner started is the owner's own.
+   const asked=body.session_id===undefined||body.session_id===null?null:store.feedbackSessionRow(String(body.session_id));
+   if(body.session_id!==undefined&&body.session_id!==null){
+    if(!asked)return [404,{error:{code:'not_found',message:'The feedback session does not exist.'}}];
+    if(asked.project_id!==body.project_id)return [400,invalid('The feedback session belongs to another project.')];
+   }
+   let feedback;
+   try{feedback=readFeedback(config.feedbackRoot,body.dir)}catch(error){if(error instanceof FeedbackError)return [400,invalid(error.message)];throw error}
+   // Sending again after a lost answer finds the job that was already created.
+   if(asked&&asked.state!=='open'&&!(asked.state==='sent'&&asked.job_id&&store.jobRow(asked.job_id)?.idempotency_key==='feedback-'+feedback.id))return [409,{error:{code:'invalid_state',message:'The feedback session is already '+asked.state+'.'}}];
+   const source=asked?{channel:asked.channel,source_message_id:asked.source_message_id,principal:asked.principal}:{channel:'local',source_message_id:'feedback-'+feedback.id,principal:'owner'};
+   const checked=validateJobBody({project_id:body.project_id,...feedbackJob(feedback,body.title),base_commit:null,execution:body.execution,source,idempotency_key:'feedback-'+feedback.id},{projects:registered,harnesses:control.harnesses,profiles:control.profiles,hasPrincipal:id=>(id==='owner'||named.includes(id))&&store.hasPrincipal(id)});
+   if(checked.error)return [400,checked];
+   // The files are in place before the job exists: the runner may claim it at once.
+   const input=stageFeedback(config.home,feedback);
+   let outcome;
+   try{outcome=store.createJob({...checked.value,input_dir:input})}catch(error){dropInput(config.home,input);throw error}
+   if(!outcome.created)dropInput(config.home,input);
+   else{if(asked)store.closeFeedbackSession(asked.id,'sent',parseJobKey(outcome.job.id));setImmediate(()=>runner.tick())}
+   return [outcome.created?201:200,{job:outcome.job,notes:feedback.notes.length}];
+  }],
+  // Someone the owner trusts asks for a feedback session: Agent Islands opens it on this Mac and the owner does the rest.
+  ['POST',/^\/v1\/feedback-sessions$/,async req=>{
+   const body=await readJson(req),registered=projects(),named=principals();store.syncProjects(registered,named);
+   if(!body||typeof body!=='object'||Array.isArray(body))return [400,invalid('The request body must be a JSON object.')];
+   const project=registered.find(p=>p.id===body.project_id),short=(value,max)=>value===undefined||value===null||typeof value==='string'&&value.length<=max&&!/[\u0000-\u001f]/.test(value);
+   if(!project)return [400,invalid('The project is not registered.')];
+   if(!PLATFORMS.includes(body.platform))return [400,invalid('platform must be one of '+PLATFORMS.join(', ')+'.')];
+   if(!short(body.url,2000)||!short(body.device,120)||!short(body.app,200))return [400,invalid('url, device and app must be short texts.')];
+   if(body.url&&!(body.platform==='web'?/^https?:\/\/[^\s]+$/i:/^[a-z][a-z0-9+.-]*:\/\/[^\s]+$/i).test(body.url))return [400,invalid('url must be an address the platform can open.')];
+   if(body.platform==='web'&&!body.url)return [400,invalid('A web feedback session needs a url.')];
+   const s=body.source,text=(value,max)=>typeof value==='string'&&value.trim().length>0&&value.length<=max;
+   if(!text(s?.channel,40)||!text(s.source_message_id,200)||!text(s.principal,200))return [400,invalid('source.channel, source.source_message_id and source.principal are required.')];
+   if(!((s.principal==='owner'||named.includes(s.principal))&&store.hasPrincipal(s.principal)))return [400,invalid('The principal is not registered.')];
+   if(!control.connected)throw new HttpError(409,'app_unavailable','Agent Islands is not open on this Mac, so nobody can start the session.');
+   const id=randomUUID(),target={url:body.url||null,device:body.device||null,app:body.app||null};
+   try{await control.request('feedback.open',{requestId:id,projectId:project.id,projectName:project.name,platform:body.platform,...target},10000)}
+   catch(error){throw new HttpError(409,'app_unavailable','Agent Islands could not open the feedback session: '+String(error.message).slice(0,200))}
+   return [201,{session:store.createFeedbackSession({id,project_id:project.id,platform:body.platform,target,source:{channel:s.channel,source_message_id:s.source_message_id,principal:s.principal}})}];
+  }],
+  ['GET',/^\/v1\/feedback-sessions\/([0-9a-f-]{36})$/,(req,url,[id])=>{
+   const session=store.feedbackSession(id);if(!session)throw new HttpError(404,'not_found','The feedback session does not exist.');
+   return [200,{session}];
+  }],
+  // The owner closed a requested session without sending anything.
+  ['POST',/^\/v1\/feedback-sessions\/([0-9a-f-]{36})\/close$/,(req,url,[id])=>{
+   if(!store.feedbackSessionRow(id))throw new HttpError(404,'not_found','The feedback session does not exist.');
+   return [200,{session:store.closeFeedbackSession(id,'closed')}];
   }],
   ['GET',/^\/v1\/jobs$/,()=>[200,{jobs:store.jobs()}]],
   ['GET',/^\/v1\/jobs\/([^/]+)$/,(req,url,[key])=>[200,{job:store.job(jobOr404(key).id)}]],

@@ -177,6 +177,8 @@ final class ManagedSessionController {
     private var latestText: [String: (prompt: String, response: String)] = [:]
     /// Called on the control queue after any session changes state.
     var onChange: (() -> Void)?
+    /// Asks the app's window to open a feedback session; absent where there is no window.
+    var onFeedbackOpen: (([String: Any]) throws -> [String: Any])?
 
     init(store: ManagedSessionStore, registry: [String: HarnessRegistration], profiles: @escaping () -> [ManagedProfile] = { [] }) {
         self.store = store; self.registry = registry; self.profiles = profiles
@@ -243,6 +245,9 @@ final class ManagedSessionController {
             adapters.removeValue(forKey: record.id)?.close()
             record.state = "closed"; try update(record)
             reply(record.dictionary)
+        case "feedback.open":
+            guard let open = onFeedbackOpen else { throw ManagedSessionError(code: "unavailable", message: "This app cannot open feedback sessions.") }
+            reply(try open(body))
         default: throw ManagedSessionError(code: "unknown_op", message: "The control socket does not support this operation.")
         }
     }
