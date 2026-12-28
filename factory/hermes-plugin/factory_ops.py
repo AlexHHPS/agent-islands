@@ -221,6 +221,15 @@ class FactoryOps:
             raise client.FactoryError("bad_request", "mode must be rounds or live.")
         if mode:
             target["mode"] = mode
+        implementer, profile = args.get("implementer") or None, args.get("profile") or None
+        if implementer is not None and implementer not in IMPLEMENTERS:
+            raise client.FactoryError("bad_request", f"implementer must be one of {', '.join(IMPLEMENTERS)}.")
+        if profile is not None and not (isinstance(profile, str) and PROFILE_RE.match(profile)):
+            raise client.FactoryError("bad_request", "profile must be an Agent Islands profile id such as claude-work.")
+        # Who does the work joins the request only when chosen; the owner can still change it in the app.
+        execution = {**({"implementer": implementer} if implementer else {}), **({"profile": profile} if profile else {})}
+        if execution:
+            target["execution"] = execution
         # The job the owner's notes become answers to this message, like a job created from it.
         _key, source_message_id = idempotency_key(caller, {"feedback": project_id, "platform": platform, **target})
         body = {"project_id": project_id, "platform": platform, **target,

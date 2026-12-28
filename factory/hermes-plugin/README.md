@@ -14,7 +14,7 @@ Lets Hermes create and follow Agent Islands factory jobs:
   review: the new job starts from that job's result. A job may only check, validate or answer a question; jobs
   take long, so the model is told to return the id and read the job later instead of waiting.
   `feedback_start` (`project_id`, `platform` = `web` | `ios` | `android`, `url` for web, optional `device`,
-  `app` and `mode` = `rounds` | `live`) asks Agent Islands to open a feedback session on the owner's Mac, where the owner marks pieces of the
+  `app`, `mode` = `rounds` | `live`, and `implementer` and `profile` for who makes the changes) asks Agent Islands to open a feedback session on the owner's Mac, where the owner marks pieces of the
   screen and writes what to change; it returns a session id at once. `feedback_status` says whether that
   session is still open, was closed, or was sent, and then names the job that acts on the notes.
 - **Deterministic commands** (no model): `/jobs`, `/cancel <JOB>`, `/artifacts <JOB>` on every surface, and

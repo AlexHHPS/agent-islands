@@ -72,6 +72,7 @@ Open **Feedback** in the sidebar, choose the factory project and the surface: a 
 - A session is a piece of work in the factory, and you choose how it works when you start it:
   - **In rounds**: gather notes and press **Send to the factory**. The session stays open, and every later send is a new job that starts from the result of the one before, so the rounds build on each other.
   - **Live**: every note goes to the agent as soon as you save it. It is one job for the whole session: the agent works while you keep looking, each note shows whether it is queued, being worked on or done, with the agent's answer, and **End session** asks for the closing report. A live session left alone for 30 minutes (`FACTORY_LIVE_IDLE_MS`) closes by itself.
+- **Who makes the changes** starts on the project's own agent and profile. You can pick another profile the project allows, or an agent without profiles; the choice is remembered for the project and holds for the whole session.
 - The agent finds every note, its crop and the whole screen in `.factory-input/` in its workspace; they are never committed. A note that was sent can no longer be edited. The result waits in Results.
 
 The app must already be installed on the simulator or emulator, and a web address must already answer; a session does not build or start the product. A session that is closed without sending stays as a draft and can be resumed. Sessions live in `~/Library/Application Support/Agent Islands/qa/feedback/`; the sign-in state of a web session is kept per project and site.

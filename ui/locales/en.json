@@ -1493,6 +1493,8 @@
   "Cómo trabaja la fábrica": "How the factory works",
   "Cada nota llega al agente en cuanto la guardas y él trabaja mientras sigues. Al terminar tienes un único resultado.": "Each note reaches the agent as soon as you save it, and it works while you carry on. When you finish there is one result.",
   "Por rondas": "In rounds",
+  "Quién hace los cambios": "Who makes the changes",
+  "{0} (el del proyecto)": "{0} (the project's own)",
   "Reúnes notas y las envías cuando quieras. Cada envío parte del resultado del anterior.": "You gather notes and send them when you like. Each send starts from the result of the one before.",
   "Terminar sesión": "End session",
   "Hecho": "Done",

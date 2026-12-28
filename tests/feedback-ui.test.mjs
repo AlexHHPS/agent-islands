@@ -17,7 +17,7 @@ try{
  const session=(extra={})=>({id:'s1',projectId:'trips',projectName:'Trips',platform:'ios',interactive:false,requestId:null,state:'open',items:[],dir:'/qa/feedback/s1',...extra});
  const UDID='11111111-2222-3333-4444-555555555555';
  const targets={ios:{available:true,devices:[{id:UDID,name:'iPhone Test',state:'stopped',detail:'iOS 27.0'}]},android:{available:false,devices:[],message:'adb'}};
- const setup=async(drafts=[])=>{await answer(await next('factory','list'),{result:{jobs:[],projects:[{id:'trips',name:'Trips'},{id:'portal',name:'Portal'}]}});await answer(await next('operations','feedback.targets'),{result:targets});await answer(await next('operations','feedback.list'),{result:{sessions:drafts}})};
+ const setup=async(drafts=[],factory={projects:[{id:'trips',name:'Trips'},{id:'portal',name:'Portal'}]})=>{await answer(await next('factory','feedbackOptions'),{result:factory});await answer(await next('operations','feedback.targets'),{result:targets});await answer(await next('operations','feedback.list'),{result:{sessions:drafts}})};
  const point=async(x,y)=>{const box=await page.locator('#feedback-frame').boundingBox();return [box.x+x*box.width/400,box.y+y*box.height/800]};
 
  // The owner starts a session on the simulator: the device and the app are chosen, the screen appears.
@@ -107,9 +107,14 @@ try{
  assert.equal((await next('factory','feedbackClose')).session,'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee');
 
  // Live: every saved note goes to the agent at once, its state and the agent's answer show on the note, and ending closes the work.
- await page.evaluate(()=>receiveNative({event:'feedbackRequest',data:{requestId:'aaaaaaaa-bbbb-cccc-dddd-ffffffffffff',projectId:'portal',projectName:'Portal',platform:'web',url:'https://portal.example/app',mode:'live'}}));
- await setup();const liveOpen=await next('operations','feedback.open');assert.equal(liveOpen.params.mode,'live');
- const liveSession=(extra={})=>session({id:'s4',projectId:'portal',projectName:'Portal',platform:'web',interactive:true,mode:'live',requestId:'aaaaaaaa-bbbb-cccc-dddd-ffffffffffff',...extra});
+ await page.evaluate(()=>receiveNative({event:'feedbackRequest',data:{requestId:'aaaaaaaa-bbbb-cccc-dddd-ffffffffffff',projectId:'portal',projectName:'Portal',platform:'web',url:'https://portal.example/app',mode:'live',implementer:'codex'}}));
+ // Who makes the changes: the project's own comes chosen, whoever asked may name another, and the owner has the last word.
+ const who={harnesses:{'claude-code':'available',codex:'available',pi:'missing',vibe:'available'},profiles:[{harness:'claude-code',id:'claude-personal',name:'Claude · Personal'},{harness:'claude-code',id:'claude-work',name:'Claude · Trabajo'},{harness:'codex',id:'codex-personal',name:'Codex · Personal'},{harness:'codex',id:'codex-work',name:'Codex · Trabajo'}],
+  projects:[{id:'trips',name:'Trips',harnesses:['claude-code','codex','pi','vibe'],implementer:'claude-code',profile:'claude-personal',allowed_profiles:['claude-personal','codex-personal','codex-work']},{id:'portal',name:'Portal',harnesses:['claude-code','codex','pi','vibe'],implementer:'claude-code',profile:'claude-personal',allowed_profiles:['claude-personal','codex-personal','codex-work']}]};
+ await setup([],who);const liveOpen=await next('operations','feedback.open');
+ assert.deepEqual(await page.locator('#feedback-who option').allTextContents(),['Claude · Personal (el del proyecto)','Codex · Personal','Codex · Trabajo','Mistral Vibe']);
+ assert.deepEqual([liveOpen.params.mode,liveOpen.params.implementer,liveOpen.params.profile],['live','codex','codex-personal'],'the agent that was asked for comes chosen, on a profile the project allows');
+ const liveSession=(extra={})=>session({id:'s4',projectId:'portal',projectName:'Portal',platform:'web',interactive:true,mode:'live',implementer:'codex',profile:'codex-personal',requestId:'aaaaaaaa-bbbb-cccc-dddd-ffffffffffff',...extra});
  await answer(liveOpen,{result:{session:liveSession(),frame:{...frame(1),id:'s4',label:'https://portal.example/app'}}});
  await page.waitForFunction(()=>document.querySelector('#feedback-address').value==='https://portal.example/app');
  assert(await page.locator('#feedback-summary').isHidden(),'a live session has no closing comment');
@@ -118,7 +123,8 @@ try{
  await answer(await next('operations','feedback.note'),{result:{session:liveSession({items:[liveItem]}),item:liveItem}});
  const liveFinish=await next('operations','feedback.finish');assert.deepEqual(liveFinish.params,{id:'s4',summary:''});
  await answer(liveFinish,{result:{dir:'/qa/feedback/s4',notes:1,round:1,session:liveSession({items:[liveItem]})}});
- const liveJob=await next('factory','feedback');assert.deepEqual([liveJob.project,liveJob.mode,liveJob.session],['portal','live','aaaaaaaa-bbbb-cccc-dddd-ffffffffffff']);
+ const liveJob=await next('factory','feedback');assert.deepEqual([liveJob.project,liveJob.mode,liveJob.session,liveJob.implementer,liveJob.profile],['portal','live','aaaaaaaa-bbbb-cccc-dddd-ffffffffffff','codex','codex-personal']);
+ assert.equal(await page.locator('#feedback-where').textContent(),'Portal · Web · Codex · Personal');
  await answer(liveJob,{result:{job:{id:'JOB-12'},notes:1,round:1,taken:[1]}});
  await answer(await next('operations','feedback.sent'),{result:{session:liveSession({items:[{...liveItem,round:1}],rounds:[{round:1,jobId:'JOB-12'}]})}});
  await answer(await next('factory','feedbackProgress'),{result:{feedback_id:'s4',mode:'live',rounds:[{round:1,notes:[1],state:'working',reply:'',job:{id:'JOB-12',state:'implementing'}}]}});
@@ -129,6 +135,17 @@ try{
  const ended=await next('factory','feedbackFinish');assert.equal(ended.feedback,'s4');await answer(ended,{result:{closed:true}});
  await answer(await next('operations','feedback.close'),{result:{closed:true,state:'sent'}});
  await page.waitForFunction(()=>!document.querySelector('#feedback-sent').hidden);assert.equal(await page.locator('#feedback-sent-title').textContent(),'Enviado a la fábrica: JOB-12');
+ await page.locator('#feedback-close').click();
+
+ // The owner chooses who makes the changes; the choice is remembered for the project.
+ await page.locator('#open-feedback').click();await setup([],who);await page.locator('#feedback-who-field').waitFor();
+ assert.equal(await page.locator('#feedback-who').inputValue(),'claude-code|claude-personal','the project\'s own agent comes chosen');
+ await page.locator('#feedback-who').selectOption('codex|codex-work');await page.locator('#feedback-start').click();
+ const chosen=await next('operations','feedback.open');assert.deepEqual([chosen.params.projectId,chosen.params.implementer,chosen.params.profile],['trips','codex','codex-work']);
+ await answer(chosen,{error:'No se pudo abrir.'});await page.waitForFunction(()=>!document.querySelector('#feedback-start').disabled);
+ assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('islands.feedbackTargets')).trips.who),'codex|codex-work');
+ await page.locator('#feedback-project').selectOption('portal');await page.locator('#feedback-project').selectOption('trips');
+ assert.equal(await page.locator('#feedback-who').inputValue(),'codex|codex-work','the last choice for the project comes back');
  await page.locator('#feedback-close').click();
 
  // Notes left unsent come back as a draft that can be continued.

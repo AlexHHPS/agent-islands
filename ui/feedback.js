@@ -2,7 +2,7 @@
 // A feedback session: the owner uses the product (a web page, the iOS simulator or the Android emulator) inside this
 // window, marks a piece of the screen and writes what to change, as many times as needed. Sending turns the notes
 // and their images into one job of the local factory. Nothing leaves this Mac.
-var feedback={session:null,frame:null,mode:'use',platform:'web',projects:[],targets:null,request:null,queued:null,composing:false,rect:null,sending:false,work:'rounds',progress:null,sends:Promise.resolve(),watching:0},feedbackPending=new Map(),feedbackLoop=0,feedbackOpening=0,feedbackDrag=null,feedbackActions=Promise.resolve(),feedbackWheel=null;
+var feedback={session:null,frame:null,mode:'use',platform:'web',projects:[],targets:null,request:null,queued:null,composing:false,rect:null,sending:false,work:'rounds',progress:null,sends:Promise.resolve(),watching:0,profiles:[],harnesses:null},feedbackPending=new Map(),feedbackLoop=0,feedbackOpening=0,feedbackDrag=null,feedbackActions=Promise.resolve(),feedbackWheel=null;
 const feedbackDialog=document.createElement('dialog');feedbackDialog.id='feedback-dialog';feedbackDialog.dataset.slot='feedback';
 feedbackDialog.innerHTML=ht`<div class="dialog-heading"><h2>Sesión de feedback</h2><span id="feedback-where"></span><button type="button" id="feedback-close" class="icon-button" aria-label="Cerrar la sesión de feedback" title="Cerrar la sesión de feedback">${icon('close')}</button></div><p id="feedback-status" role="status" hidden></p>
 <div id="feedback-setup"><form id="feedback-form"><p class="fb-lead">Abre tu producto, marca un trozo de pantalla y escribe qué cambiarías. Al enviar, la fábrica hace los cambios.</p>
@@ -11,6 +11,7 @@ feedbackDialog.innerHTML=ht`<div class="dialog-heading"><h2>Sesión de feedback<
 <div id="feedback-web-fields"><label for="feedback-url">Dirección web</label><input id="feedback-url" type="url" placeholder="http://localhost:3000" autocomplete="off" spellcheck="false"><label class="check-line"><input id="feedback-mobile" type="checkbox">Verla con tamaño de móvil</label></div>
 <div id="feedback-device-fields" hidden><label for="feedback-device">Dispositivo</label><select id="feedback-device"></select><label for="feedback-app">Aplicación instalada (opcional)</label><input id="feedback-app" list="feedback-apps" placeholder="com.ejemplo.app" autocomplete="off" spellcheck="false"><datalist id="feedback-apps"></datalist><p class="fb-hint" id="feedback-device-hint"></p></div>
 <fieldset id="feedback-works" class="fb-works"><legend>Cómo trabaja la fábrica</legend><label class="fb-work"><input type="radio" name="feedback-work" value="live"><span><strong>En vivo</strong><small>Cada nota llega al agente en cuanto la guardas y él trabaja mientras sigues. Al terminar tienes un único resultado.</small></span></label><label class="fb-work"><input type="radio" name="feedback-work" value="rounds" checked><span><strong>Por rondas</strong><small>Reúnes notas y las envías cuando quieras. Cada envío parte del resultado del anterior.</small></span></label></fieldset>
+<div id="feedback-who-field" hidden><label for="feedback-who">Quién hace los cambios</label><select id="feedback-who"></select></div>
 <div class="operations-actions"><button class="primary" type="submit" id="feedback-start">Empezar sesión</button></div></form><div id="feedback-drafts"></div></div>
 <div id="feedback-session" hidden><div class="fb-main"><div class="fb-toolbar" role="toolbar" aria-label="Herramientas de la sesión"><div class="fb-segment" id="feedback-modes" role="group" aria-label="Qué hace el ratón"><button type="button" data-feedback-mode="use" aria-pressed="true" title="Usar el producto · U">${icon('pointer')}<span>Usar</span></button><button type="button" data-feedback-mode="capture" aria-pressed="false" title="Marcar un trozo de pantalla · C">${icon('camera')}<span>Capturar</span></button></div>
 <button type="button" id="feedback-whole" class="fb-tool">Anotar toda la pantalla</button><button type="button" id="feedback-back" class="icon-button" title="Atrás" aria-label="Atrás">${icon('back')}</button><form id="feedback-address-form"><label class="sr-only" for="feedback-address">Dirección de la página</label><input id="feedback-address" type="url" placeholder="https://…" autocomplete="off" spellcheck="false"></form></div>
@@ -37,9 +38,30 @@ function feedbackStatus(text,error=false){const el=$('#feedback-status');el.hidd
 function feedbackView(name){for(const id of ['setup','session','sent'])$('#feedback-'+id).hidden=id!==name;feedbackDialog.dataset.view=name}
 function feedbackPlatformName(platform){return ({web:'Web',ios:'iOS',android:'Android'})[platform]||platform}
 function feedbackRemembered(){try{return JSON.parse(localStorage.getItem('islands.feedbackTargets'))||{}}catch{return {}}}
-function feedbackRemember(projectId,target){const all=feedbackRemembered();all[projectId]={...all[projectId],[target.platform]:target,last:target.platform};localStorage.setItem('islands.feedbackTargets',JSON.stringify(all))}
+function feedbackRemember(projectId,target,who){const all=feedbackRemembered();all[projectId]={...all[projectId],[target.platform]:target,last:target.platform,...(who?{who}:{})};localStorage.setItem('islands.feedbackTargets',JSON.stringify(all))}
 
 function feedbackSetWork(work){feedback.work=work==='live'?'live':'rounds';$$('[name="feedback-work"]').forEach(input=>{input.checked=input.value===feedback.work;input.closest('.fb-work').classList.toggle('selected',input.checked)})}
+// Who does the work: the profiles the project allows on the agents that can run now, and the agents that have none. The project's own comes chosen.
+const feedbackAgents={'claude-code':'Claude Code',codex:'Codex',pi:'Pi',vibe:'Mistral Vibe',hermes:'Hermes'};
+const feedbackWhoKey=(implementer,profile)=>implementer?implementer+'|'+(profile||''):'';
+function feedbackWhoList(project){
+ if(!project?.harnesses||!feedback.harnesses)return [];
+ const usable=h=>project.harnesses.includes(h)&&feedback.harnesses[h]==='available';
+ const list=feedback.profiles.filter(p=>usable(p.harness)&&(!project.allowed_profiles||project.allowed_profiles.includes(p.id))).map(p=>({implementer:p.harness,profile:p.id,name:p.name||p.id}));
+ for(const h of project.harnesses)if(usable(h)&&!feedback.profiles.some(p=>p.harness===h))list.push({implementer:h,profile:null,name:feedbackAgents[h]||h});
+ const own=feedbackWhoKey(project.implementer,project.profile);
+ // A project whose own agent names no profile runs on that agent as it is.
+ if(usable(project.implementer)&&!list.some(o=>feedbackWhoKey(o.implementer,o.profile)===own))list.unshift({implementer:project.implementer,profile:null,name:feedbackAgents[project.implementer]||project.implementer,own:true});
+ return list.map(o=>({...o,key:feedbackWhoKey(o.implementer,o.profile),own:!!o.own||feedbackWhoKey(o.implementer,o.profile)===own}));
+}
+function feedbackWhoName(implementer,profile){return implementer?(profile&&feedback.profiles.find(p=>p.id===profile)?.name)||profile||feedbackAgents[implementer]||implementer:''}
+function feedbackRenderWho(asked){
+ const project=feedback.projects.find(p=>p.id===$('#feedback-project').value),list=feedbackWhoList(project),select=$('#feedback-who');
+ select.innerHTML=list.map(o=>ht`<option value="${esc(o.key)}">${esc(o.own?I18n.t('{0} (el del proyecto)',o.name):o.name)}</option>`).join('');
+ $('#feedback-who-field').hidden=!list.length;if(!list.length)return;
+ const wanted=asked?.implementer?[feedbackWhoKey(asked.implementer,asked.profile),list.find(o=>o.implementer===asked.implementer&&(o.own||!asked.profile))?.key,list.find(o=>o.implementer===asked.implementer)?.key]:[feedbackRemembered()[project.id]?.who];
+ select.value=[...wanted,list.find(o=>o.own)?.key,list[0].key].find(key=>key&&list.some(o=>o.key===key));
+}
 $$('[name="feedback-work"]').forEach(input=>input.onchange=()=>{feedbackSetWork(input.value);localStorage.setItem('islands.feedbackWork',feedback.work)});
 function feedbackDevices(){return feedback.targets?.[feedback.platform]?.devices||[]}
 function feedbackRenderDevices(wanted){
@@ -75,9 +97,9 @@ async function openFeedback(prefill){
  if(!native){if(!preview)toast(I18n.t('Disponible en la aplicación de macOS.'));return}
  $('#feedback-start').disabled=true;
  try{
-  const [listed,targets,drafts]=await Promise.all([feedbackFactory('list'),feedbackRPC('feedback.targets'),feedbackRPC('feedback.list')]);
-  feedback.projects=listed.projects||[];feedback.targets=targets;
-  $('#feedback-project').innerHTML=options(feedback.projects,prefill?.projectId);
+  const [listed,targets,drafts]=await Promise.all([feedbackFactory('feedbackOptions'),feedbackRPC('feedback.targets'),feedbackRPC('feedback.list')]);
+  feedback.projects=listed.projects||[];feedback.profiles=listed.profiles||[];feedback.harnesses=listed.harnesses||null;feedback.targets=targets;
+  $('#feedback-project').innerHTML=options(feedback.projects,prefill?.projectId);feedbackRenderWho(prefill);
   if(!feedback.projects.length)feedbackStatus(I18n.t('Añade un proyecto a la fábrica en Resultados → Proyectos para enviar feedback.'),true);
   const saved=feedbackRemembered()[$('#feedback-project').value];
   feedbackSetPlatform(prefill?.platform||saved?.last||'web',prefill||{});feedbackRenderDrafts(drafts.sessions);
@@ -102,17 +124,18 @@ $('#feedback-form').onsubmit=e=>{
  const device=feedbackDevices().find(d=>d.id===$('#feedback-device').value);
  const target=feedback.platform==='web'?{platform:'web',url:$('#feedback-url').value.trim(),viewport:$('#feedback-mobile').checked?'mobile':'desktop'}:{platform:feedback.platform,device:device?.id||'',deviceName:device?.name||'',app:$('#feedback-app').value.trim(),...(feedback.request&&feedback.requestUrl?{url:feedback.requestUrl}:{})};
  if(feedback.platform!=='web'&&!device){feedbackStatus(I18n.t('Elige un dispositivo.'),true);return}
- feedbackRemember(project.id,target);
- feedbackBegin('feedback.open',{...target,mode:feedback.work,projectId:project.id,projectName:project.name,...(feedback.request?{requestId:feedback.request}:{})});
+ const who=$('#feedback-who-field').hidden?'':$('#feedback-who').value,[implementer,profile]=who.split('|');
+ feedbackRemember(project.id,target,who);
+ feedbackBegin('feedback.open',{...target,mode:feedback.work,...(implementer?{implementer,...(profile?{profile}:{})}:{}),projectId:project.id,projectName:project.name,...(feedback.request?{requestId:feedback.request}:{})});
 };
 $$('[data-feedback-platform]').forEach(b=>b.onclick=()=>feedbackSetPlatform(b.dataset.feedbackPlatform));
-$('#feedback-project').onchange=()=>feedbackSetPlatform(feedbackRemembered()[$('#feedback-project').value]?.last||feedback.platform);
+$('#feedback-project').onchange=()=>{feedbackRenderWho();feedbackSetPlatform(feedbackRemembered()[$('#feedback-project').value]?.last||feedback.platform)};
 $('#feedback-device').onchange=()=>feedbackLoadApps();
 
 function feedbackEnter(frame){
  const s=feedback.session;feedbackView('session');feedbackStatus('');feedback.composing=false;feedback.rect=null;$('#feedback-note-form').hidden=true;$('#feedback-selection').hidden=true;$('#feedback-summary').value=s.summary||'';feedback.progress=null;feedback.sends=Promise.resolve();
  const live=s.mode==='live';$('#feedback-summary').hidden=live;$('#feedback-summary-label').hidden=live;feedbackWatch();
- I18n.bind($('#feedback-where'),'textContent',()=>s.projectName+' · '+feedbackPlatformName(s.platform));
+ I18n.bind($('#feedback-where'),'textContent',()=>[s.projectName,feedbackPlatformName(s.platform),feedbackWhoName(s.implementer,s.profile)].filter(Boolean).join(' · '));
  $('#feedback-address-form').hidden=s.platform!=='web';$('#feedback-back').hidden=!s.interactive;$('#feedback-modes').hidden=!s.interactive;
  I18n.bind($('#feedback-hint'),'textContent',()=>s.interactive?I18n.t('Usa el producto con normalidad. Para dejar una nota mantén pulsado Control y arrastra sobre el trozo de pantalla; Control y un clic anota la pantalla entera.'):I18n.t('Navega en la ventana del Simulador. Aquí arrastra sobre el trozo de pantalla que quieras comentar.'));
  feedbackSetMode(s.interactive?'use':'capture');feedbackRenderNotes();if(frame)feedbackShow(frame);feedbackStartLive();
@@ -226,7 +249,7 @@ function feedbackSendRound(){const run=()=>feedbackRound();feedback.sends=feedba
 async function feedbackRound(){
  const s=feedback.session;if(!s||!s.items.some(i=>!i.round))return null;
  const ready=await feedbackRPC('feedback.finish',{id:s.id,summary:s.mode==='live'?'':$('#feedback-summary').value});
- const sent=await feedbackFactory('feedback',{project:s.projectId,dir:ready.dir,mode:s.mode||'rounds',...(s.requestId?{session:s.requestId}:{})});
+ const sent=await feedbackFactory('feedback',{project:s.projectId,dir:ready.dir,mode:s.mode||'rounds',...(s.implementer?{implementer:s.implementer,...(s.profile?{profile:s.profile}:{})}:{}),...(s.requestId?{session:s.requestId}:{})});
  const marked=await feedbackRPC('feedback.sent',{id:s.id,round:ready.round,jobId:sent.job.id,taken:sent.taken});
  if(feedback.session?.id===s.id){feedback.session=marked.session;feedbackRenderNotes();feedbackWatch()}
  if(typeof resultsRequest==='function')resultsRequest('list');
@@ -293,7 +316,7 @@ window.receiveNative=message=>{
 };
 if(preview&&!native&&query.get('screen')==='feedback'){
  const shot='data:image/svg+xml;base64,'+btoa(unescape(encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="390" height="844"><rect width="390" height="844" fill="#faf8f3"/><rect width="390" height="96" fill="#e9eee5"/><g font-family="Arial" fill="#29382b"><text x="24" y="62" font-size="24">'+esc(I18n.t('Viaje a la costa'))+'</text><rect x="24" y="130" width="342" height="150" rx="20" fill="#e4ecdf"/><text x="44" y="176" font-size="20">'+esc(I18n.t('Casa elegida'))+'</text><text x="44" y="210" font-size="15">'+esc(I18n.t('4 noches, 6 personas'))+'</text><rect x="24" y="310" width="342" height="64" rx="16" fill="#42664e"/><text x="120" y="350" font-size="20" fill="white">'+esc(I18n.t('Confirmar plan'))+'</text><text x="24" y="430" font-size="18">'+esc(I18n.t('Gastos'))+'</text><rect x="24" y="450" width="342" height="110" rx="20" fill="#f0ece2"/></g></svg>')));
- feedback.projects=[{id:'viajes',name:'Viajes'}];$('#feedback-project').innerHTML=options(feedback.projects);feedbackView('setup');feedbackSetPlatform(query.get('platform')||'web');feedbackSetWork(query.get('work'));feedbackDialog.showModal();
+ feedback.projects=[{id:'viajes',name:'Viajes',harnesses:['claude-code','codex'],implementer:'claude-code',profile:'claude-personal',allowed_profiles:null}];feedback.harnesses={'claude-code':'available',codex:'available'};feedback.profiles=[{harness:'claude-code',id:'claude-personal',name:'Claude · Personal'},{harness:'claude-code',id:'claude-work',name:'Claude · Trabajo'},{harness:'codex',id:'codex-personal',name:'Codex · Personal'}];$('#feedback-project').innerHTML=options(feedback.projects);feedbackRenderWho();feedbackView('setup');feedbackSetPlatform(query.get('platform')||'web');feedbackSetWork(query.get('work'));feedbackDialog.showModal();
  if(query.get('state')!=='setup'){
   const work=query.get('work')==='live'?'live':query.get('work')==='rounds'?'rounds':null,notes=[I18n.t('El botón debería decir «Reservar» y ser más alto'),I18n.t('Falta el total por persona en los gastos'),I18n.t('El título se corta en dos líneas')];
   feedback.session={id:'preview',projectId:'viajes',projectName:'Viajes',platform:'ios',interactive:false,mode:work||'rounds',rounds:work?[{round:1,jobId:'JOB-24'},{round:2,jobId:'JOB-24'}]:[],items:notes.slice(0,work?3:2).map((text,index)=>({id:'abc'[index],text,label:'com.ejemplo.viajes',thumb:work?shot:'',...(work&&(work==='live'||index<2)?{round:work==='live'?index+1:1}:{})}))};

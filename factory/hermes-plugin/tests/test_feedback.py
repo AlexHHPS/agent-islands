@@ -52,3 +52,13 @@ def test_a_closed_app_is_said_plainly(ctx, factory, hermes):
     factory.app_open = False
     assert call(ctx, "feedback_start", START)["error"] == {"code": "app_unavailable",
                                                           "message": "Agent Islands is not open on this Mac."}
+
+
+def test_the_caller_can_say_who_makes_the_changes(ctx, factory, hermes):
+    hermes.telegram_turn(OWNER_ID, message_id="43", chat_id="5005")
+    call(ctx, "feedback_start", {**START, "implementer": "codex", "profile": "codex-personal"})
+    assert factory.requests[-1]["body"]["execution"] == {"implementer": "codex", "profile": "codex-personal"}
+    call(ctx, "feedback_start", {**START, "device": "iPhone 16"})
+    assert "execution" not in factory.requests[-1]["body"]
+    assert call(ctx, "feedback_start", {**START, "implementer": "copilot"})["error"]["code"] == "bad_request"
+    assert call(ctx, "feedback_start", {**START, "profile": "../x"})["error"]["code"] == "bad_request"

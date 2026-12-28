@@ -2,6 +2,11 @@
 
 Changes are grouped by user-visible behavior. Versions before public distribution were local previews.
 
+## 0.19.1 — Choose who works on a feedback session
+
+- Starting a feedback session now asks who makes the changes: the profiles the project allows on the agents that can run now, and the agents that have no profiles. The project's own comes chosen and the last choice is remembered for each project. The session shows it next to the project, and every round of the session runs on it.
+- Whoever asks for a session can name the agent too: `POST /v1/feedback-sessions` takes `execution` (`implementer`, `profile`), checked against the project like a job's, and `feedback_start` in the Hermes plugin accepts `implementer` and `profile`. The owner sees it chosen in the window.
+
 ## 0.19.0 — Local factory driven by Hermes
 
 - The version jumps to 0.19.0 to sit above both the 0.17.1 on `main` and the 0.18.0 preview that was installed locally.
