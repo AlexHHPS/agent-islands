@@ -7,9 +7,9 @@ import {writeFileSync,mkdirSync,existsSync,realpathSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {TERMINAL_STATES} from './states.mjs';
 import {followSession,untilConnected,BlockedError} from './session-follow.mjs';
-import {placeInput,removeInput,dropInput} from './feedback.mjs';
+import {placeInput,addInput,removeInput,dropInput,CLOSING_TURN} from './feedback.mjs';
 
-const HEARTBEAT_MS=5000,INTERRUPT_TIMEOUT_MS=15000,CANCEL_WAIT_MS=2000,CLOSE_TIMEOUT_MS=5000;
+const HEARTBEAT_MS=5000,INTERRUPT_TIMEOUT_MS=15000,CANCEL_WAIT_MS=2000,CLOSE_TIMEOUT_MS=5000,TURN_POLL_MS=400;
 const NO_CHANGES='No changes: the result is the agent\'s report.';
 class JobFailure extends Error{}
 const CANCELLED='The job was cancelled on request.';
@@ -42,7 +42,8 @@ export class Runner{
 
  async cancel(jobId){
   const row=this.store.jobRow(jobId);
-  if(row.state==='queued'){if(row.input_dir)dropInput(this.config.home,row.input_dir);return this.store.transition(jobId,'cancelled',{reason:CANCELLED})}
+  const inputs=()=>{for(const name of [row.input_dir,...this.store.jobRounds(jobId).map(r=>r.input_dir)])if(name)dropInput(this.config.home,name)};
+  if(row.state==='queued'){inputs();return this.store.transition(jobId,'cancelled',{reason:CANCELLED})}
   this.store.setCancelRequested(jobId);
   this.store.addEvent(jobId,'cancel_requested',{state:row.state});
   const attempt=this.store.attempt(jobId),session=attempt&&this.store.session(attempt.id);
@@ -58,7 +59,7 @@ export class Runner{
    }
   }
   if(!TERMINAL_STATES.includes(this.store.jobRow(jobId).state))this.store.transition(jobId,'cancelled',{reason:CANCELLED});
-  if(row.input_dir)dropInput(this.config.home,row.input_dir);
+  inputs();
   await this.closeSession(jobId);
   return this.store.job(jobId);
  }
@@ -96,7 +97,7 @@ export class Runner{
   this.abort=new AbortController();
   this.active={jobId,done:this.drive(jobId,this.abort.signal,resume).finally(()=>this.closeSession(jobId)).finally(()=>{
    // A finished job no longer needs the copy of its input files.
-   const row=this.store.jobRow(jobId);if(row?.input_dir&&TERMINAL_STATES.includes(row.state))dropInput(this.config.home,row.input_dir);this.active=null;this.abort=null;setImmediate(()=>this.tick())})};
+   const row=this.store.jobRow(jobId);if(row&&TERMINAL_STATES.includes(row.state))for(const name of [row.input_dir,...this.store.jobRounds(jobId).map(r=>r.input_dir)])if(name)dropInput(this.config.home,name);this.active=null;this.abort=null;setImmediate(()=>this.tick())})};
   return this.active.done;
  }
 
@@ -130,7 +131,11 @@ export class Runner{
 
  async prepare(row,attempt,project,signal){
   const step=this.store.startStep(attempt.id,'prepare');
-  const sha=await resolveCommit(project.repo,row.base_commit||project.default_branch||'HEAD');
+  // A later round of the same feedback starts from what the round before left, when that one ended well.
+  // A round that failed, was cancelled or was dismissed is skipped: the work continues from the last result that stands.
+  let before=row.after_job?this.store.jobRow(row.after_job):null;
+  for(let hops=0;before&&hops<200&&!(before.state==='ready_for_review'&&before.result_sha&&before.review!=='dismissed');hops++)before=before.after_job?this.store.jobRow(before.after_job):null;
+  const sha=await resolveCommit(project.repo,before?.result_sha||row.base_commit||project.default_branch||'HEAD');
   await addWorktree(project.repo,this.workspace(attempt),`job/${jobKey(row.id)}`,sha,{signal});
   // Feedback images travel into the workspace; they are taken out again before anything is committed.
   if(row.input_dir&&!placeInput(this.config.home,row.input_dir,this.workspace(attempt)))throw new JobFailure('The files of this job are no longer available.');
@@ -145,7 +150,7 @@ export class Runner{
    await untilConnected(this.control,signal);
    // A restart between session.start and saving its id must adopt the app's session instead of opening a second one.
    const root=realPath(this.workspace(attempt));
-   const started=(resume&&(await this.control.request('session.list')).sessions?.find(s=>s.jobId===jobKey(row.id)&&realPath(s.projectRoot)===root))||await this.control.request('session.start',{jobId:jobKey(row.id),projectRoot:this.workspace(attempt),harness:row.implementer,prompt:row.prompt+REPORT_NOTE,allowedTools:project.allowedTools,...(row.profile?{profile:row.profile}:{})});
+   const started=(resume&&(await this.control.request('session.list')).sessions?.find(s=>s.jobId===jobKey(row.id)&&realPath(s.projectRoot)===root))||await this.control.request('session.start',{jobId:jobKey(row.id),projectRoot:this.workspace(attempt),harness:row.implementer,prompt:row.live?row.prompt:row.prompt+REPORT_NOTE,allowedTools:project.allowedTools,...(row.profile?{profile:row.profile}:{})});
    this.store.saveSession(attempt.id,{sessionId:started.sessionId,harness:row.implementer,providerSessionId:started.providerSessionId,state:started.state});
    session=this.store.session(attempt.id);
    // A cancel that arrived while session.start was in flight found no session to interrupt.
@@ -154,7 +159,8 @@ export class Runner{
     signal=undefined;
    }
   }
-  const result=await followSession({store:this.store,control:this.control,jobId:row.id,sessionId:session.session_id,signal,verify:resume});
+  let result=await followSession({store:this.store,control:this.control,jobId:row.id,sessionId:session.session_id,signal,verify:resume});
+  if(row.live)result=await this.liveTurns(row,attempt,session,signal,result);
   if(this.store.jobRow(row.id).cancel_requested){this.store.endStep(step,'cancelled');this.store.transition(row.id,'cancelled',{reason:CANCELLED});return}
   if(result?.status!=='completed')throw new JobFailure(result?.status==='interrupted'?'The agent session was interrupted before finishing.':'The agent session ended with an error.');
   const reported=collectReport(this.workspace(attempt),this.artifactDir(row,attempt));
@@ -165,6 +171,45 @@ export class Runner{
   this.store.updateAttempt(attempt.id,{resultSha});
   this.store.endStep(step,'done',resultSha);
   this.store.transition(row.id,'validating',{resultSha});
+ }
+
+ /** A live feedback session: after each turn the agent is given the next note, until the owner ends the session or leaves it idle. */
+ async liveTurns(row,attempt,session,signal,result){
+  const follow=()=>followSession({store:this.store,control:this.control,jobId:row.id,sessionId:session.session_id,signal});
+  const settle=turn=>{for(const r of this.store.jobRounds(row.id))if(r.state==='sending')this.store.setRound(r.feedback_id,r.round,{state:'queued'});else if(r.state==='working'||(r.state==='queued'&&!r.input_dir))this.store.setRound(r.feedback_id,r.round,{state:turn?.status==='completed'?'done':'failed',reply:String(turn?.text??'').trim().slice(0,4000)})};
+  for(let idleSince=Date.now();;){
+   settle(result);
+   if(result?.status!=='completed'||this.store.jobRow(row.id).cancel_requested)return result;
+   const next=this.store.jobRounds(row.id).find(r=>r.state==='queued'),closed=this.store.jobRow(row.id).live_closed;
+   // The closing turn was already given before a restart: what came back is the end of the session.
+   if(!next&&closed===2)return result;
+   if(!next&&!closed){
+    // The session is closed to new notes first, and the queue is read once more: a note that was accepted is always handed over.
+    if(Date.now()-idleSince>this.config.liveIdleMs){this.store.closeLive(row.id);this.store.addEvent(row.id,'live_closed',{idle:true})}
+    else await delay(TURN_POLL_MS,undefined,{signal});
+    continue;
+   }
+   if(next){
+    if(!addInput(this.config.home,next.input_dir,this.workspace(attempt)))throw new JobFailure('The files of this note are no longer available.');
+    // "sending" lasts only while the note is handed over: found after a restart, the note is handed over again.
+    this.store.setRound(next.feedback_id,next.round,{state:'sending'});
+   }else this.store.closeLive(row.id,2);
+   this.store.reopenSession(session.session_id);
+   await this.sendTurn(session.session_id,next?next.prompt:CLOSING_TURN+REPORT_NOTE,signal);
+   if(next)this.store.setRound(next.feedback_id,next.round,{state:'working'});
+   result=await follow();
+   if(!next)return result;
+   idleSince=Date.now();
+  }
+ }
+ /** After an app relaunch a session has to be resumed before it takes another turn. */
+ async sendTurn(sessionId,prompt,signal){
+  await untilConnected(this.control,signal);
+  try{await this.control.request('session.send',{sessionId,prompt})}
+  catch(error){
+   if(error.code!=='not_resumed')throw error.code==='not_found'?new BlockedError('The agent session is no longer known to Agent Islands.'):error;
+   await this.control.request('session.resume',{sessionId});await this.control.request('session.send',{sessionId,prompt});
+  }
  }
 
  async validate(row,attempt,project,signal){

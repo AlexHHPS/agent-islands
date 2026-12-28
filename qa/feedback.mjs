@@ -25,7 +25,12 @@ function androidTool(relative,name){
  for(const root of [process.env.ANDROID_HOME,process.env.ANDROID_SDK_ROOT,join(homedir(),'Library/Android/sdk')])if(root&&existsSync(join(root,relative)))return join(root,relative);
  return name;
 }
-const tool=name=>process.env['AGENT_ISLANDS_'+name.toUpperCase()]||({xcrun:'/usr/bin/xcrun',sips:'/usr/bin/sips',open:'/usr/bin/open',plutil:'/usr/bin/plutil',adb:androidTool('platform-tools/adb','adb'),emulator:androidTool('emulator/emulator','emulator')})[name];
+// AXe sends touches to an iOS simulator. It is optional: without it a simulator is shown and captured, not used.
+function axeTool(){
+ for(const path of [join(homedir(),'Library/Application Support/Agent Islands/tools/axe/axe'),'/opt/homebrew/bin/axe','/usr/local/bin/axe'])if(existsSync(path))return path;
+ return 'axe';
+}
+const tool=name=>process.env['AGENT_ISLANDS_'+name.toUpperCase()]||({axe:axeTool(),xcrun:'/usr/bin/xcrun',sips:'/usr/bin/sips',open:'/usr/bin/open',plutil:'/usr/bin/plutil',adb:androidTool('platform-tools/adb','adb'),emulator:androidTool('emulator/emulator','emulator')})[name];
 function run(name,args,{timeout=20000,input}={}){
  return new Promise((resolve,reject)=>{
   const child=execFile(tool(name),args.map(String),{timeout,maxBuffer:96*1024*1024,encoding:'buffer'},(error,stdout,stderr)=>{
@@ -90,9 +95,18 @@ class WebTarget{
  async close(){try{await this.context?.storageState({path:this.authFile()});chmodSync(this.authFile(),0o600)}catch{}await this.browser?.close().catch(()=>{})}
 }
 
+// HID usage codes of the keys a session passes on.
+const IOS_KEYS={Enter:40,Escape:41,Backspace:42,Tab:43,Delete:76,ArrowRight:79,ArrowLeft:80,ArrowDown:81,ArrowUp:82};
 class IOSTarget{
- // simctl shows the screen but cannot touch it: the owner uses the Simulator window, and captures and writes here.
- constructor(service,record){Object.assign(this,{service,record,interactive:false,interval:450})}
+ // simctl shows the screen but cannot touch it. With AXe installed the owner uses the app from the window;
+ // without it they use the Simulator window, and capture and write here.
+ constructor(service,record){Object.assign(this,{service,record,interactive:false,interval:450,screen:null})}
+ axe(...args){return run('axe',[...args,'--udid',this.record.target.device],{timeout:15000})}
+ // Touches travel in points; the screen is captured in pixels.
+ async touch(){
+  try{const s=JSON.parse((await run('axe',['--output','json','displays','--udid',this.record.target.device],{timeout:15000})).toString('utf8')).data.result.activeScreen;this.screen=s.scale>0&&s.width>0&&s.height>0?{scale:s.scale,width:s.width,height:s.height}:null}catch{this.screen=null}
+  this.interactive=!!this.screen;
+ }
  static async devices(){
   const listed=JSON.parse((await run('xcrun',['simctl','list','devices','available','-j'])).toString('utf8')).devices||{};
   return Object.entries(listed).flatMap(([runtime,devices])=>devices.map(d=>({id:d.udid,name:d.name,state:d.state==='Booted'?'running':'stopped',detail:runtime.split('.').pop().replace(/^iOS-/,'iOS ').replaceAll('-','.')})));
@@ -108,12 +122,24 @@ class IOSTarget{
   await run('open',['-a','Simulator','--args','-CurrentDeviceUDID',device]).catch(()=>{});
   if(app){check(/^[A-Za-z0-9][A-Za-z0-9.-]{0,154}$/.test(app),t('Identificador de aplicación no válido.'));await run('xcrun',['simctl','launch',device,app],{timeout:60000})}
   if(url)await this.act({action:'navigate',url});
+  await this.touch();
  }
  async shot(file){await run('xcrun',['simctl','io',this.record.target.device,'screenshot','--type=jpeg',file]);return imageSize(readFileSync(file))}
  async label(){return this.record.target.app||this.record.target.name||'iOS'}
  async act(v){
-  check(v.action==='navigate',t('En iOS se navega en la ventana del Simulador; aquí capturas y escribes.'));
-  check(/^[a-z][a-z0-9+.-]*:\/\/\S+$/i.test(v.url||''),t('Dirección no válida.'));await run('xcrun',['simctl','openurl',this.record.target.device,v.url]);
+  const a=v.action;
+  if(a==='navigate'){check(/^[a-z][a-z0-9+.-]*:\/\/\S+$/i.test(v.url||''),t('Dirección no válida.'));await run('xcrun',['simctl','openurl',this.record.target.device,v.url]);return}
+  check(this.interactive,t('En iOS se navega en la ventana del Simulador; aquí capturas y escribes.'));
+  const {scale,width,height}=this.screen,px=value=>Math.max(1,Math.min(width-1,Math.round(value/scale))),py=value=>Math.max(1,Math.min(height-1,Math.round(value/scale)));
+  const swipe=(x1,y1,x2,y2,seconds)=>this.axe('swipe','--start-x',x1,'--start-y',y1,'--end-x',x2,'--end-y',y2,'--duration',seconds);
+  if(a==='tap')await this.axe('tap','-x',px(v.x),'-y',py(v.y));
+  else if(a==='swipe')await swipe(px(v.x1),py(v.y1),px(v.x2),py(v.y2),Math.max(0.1,Math.min(2,(Number(v.ms)||250)/1000)));
+  else if(a==='scroll')await swipe(px(v.x),py(v.y),px(v.x-v.dx),py(v.y-v.dy),0.3);
+  else if(a==='text')await run('axe',['type','--stdin','--udid',this.record.target.device],{timeout:30000,input:typed(v.text,2000)});
+  else if(a==='key'){check(IOS_KEYS[v.key],t('Tecla no admitida.'));await this.axe('key',IOS_KEYS[v.key])}
+  // iOS has no back key: the gesture from the left edge does it.
+  else if(a==='back')await swipe(1,Math.round(height/2),Math.round(width*0.7),Math.round(height/2),0.3);
+  else throw Error(t('Acción no disponible en este destino.'));
  }
  async close(){}
 }
@@ -237,7 +263,7 @@ export class FeedbackSessions{
  }
  async open(v){
   const projectId=clean(v.projectId,200);check(projectId,t('Elige el proyecto del feedback.'));this.admit();
-  const record={id:randomUUID(),schemaVersion:1,projectId,projectName:clean(v.projectName,200)||projectId,platform:v.platform,target:this.target(v),requestId:clean(v.requestId,80)||null,state:'open',items:[],counter:0,createdAt:stamp()};
+  const record={id:randomUUID(),schemaVersion:1,projectId,projectName:clean(v.projectName,200)||projectId,platform:v.platform,target:this.target(v),requestId:clean(v.requestId,80)||null,mode:v.mode==='live'?'live':'rounds',round:0,rounds:[],state:'open',items:[],counter:0,createdAt:stamp()};
   this.save(record);this.start(record,()=>{this.service.remove('feedback',record.id);rmSync(this.directory(record.id),{recursive:true,force:true})});
   return this.settle(record.id);
  }
@@ -296,21 +322,31 @@ export class FeedbackSessions{
  }
  edit(v){
   const record=this.record(v.id);check(['open','draft','ready'].includes(record.state),t('Esta sesión de feedback ya se envió.'));
-  const item=record.items.find(i=>i.id===v.itemId);check(item,t('Esa nota ya no existe.'));
+  const item=record.items.find(i=>i.id===v.itemId);check(item,t('Esa nota ya no existe.'));check(!item.round,t('Esa nota ya se envió a la fábrica.'));
   if(v.remove){const dir=this.directory(record.id);for(const file of [item.shot,item.crop,join('.thumbs',item.id+'.jpg')])rmSync(join(dir,file),{force:true});this.save({...record,items:record.items.filter(i=>i!==item)})}
   else{const note=clean(v.text,2000);check(note,t('Escribe el comentario.'));this.save({...record,items:record.items.map(i=>i===item?{...i,text:note}:i)})}
   return {session:this.describe(this.record(record.id))};
  }
- /** Writes the folder a job reads: feedback.json, a readable FEEDBACK.md and the images of every note. */
+ /** Writes the folder a job reads: feedback.json, a readable FEEDBACK.md and the images of the notes not sent yet. One call is one round. */
  finish(v){
-  const record=this.record(v.id);check(['open','draft','ready'].includes(record.state),t('Esta sesión de feedback ya se envió.'));check(record.items.length,t('Añade al menos una nota antes de enviar.'));
+  const record=this.record(v.id);check(['open','draft','ready'].includes(record.state),t('Esta sesión de feedback ya se envió.'));
+  const fresh=record.items.filter(item=>!item.round),round=(record.round||0)+1;check(fresh.length,t('Añade al menos una nota antes de enviar.'));
   const dir=this.directory(record.id),summary=clean(v.summary,4000),where=record.platform==='web'?record.target.url:[record.target.name,record.target.app].filter(Boolean).join(' · ');
-  const items=record.items.map((item,index)=>({n:index+1,text:item.text,crop:item.crop,shot:item.shot,rect:item.rect,screen:item.screen,label:item.label}));
-  const manifest={schemaVersion:1,id:record.id,projectId:record.projectId,platform:record.platform,target:where,summary,createdAt:new Date(record.createdAt*1000).toISOString(),items};
+  const items=fresh.map(item=>({n:record.items.indexOf(item)+1,text:item.text,crop:item.crop,shot:item.shot,rect:item.rect,screen:item.screen,label:item.label}));
+  const manifest={schemaVersion:1,id:record.id,round,projectId:record.projectId,platform:record.platform,target:where,summary,createdAt:new Date(record.createdAt*1000).toISOString(),items};
   writeFileSync(join(dir,'feedback.json'),JSON.stringify(manifest,null,1)+'\n',{mode:0o600});
   writeFileSync(join(dir,'FEEDBACK.md'),['# Feedback · '+record.projectName,'',record.platform+' · '+where,...(summary?['',summary]:[]),...items.flatMap(i=>['','## '+i.n+'. '+(i.label||record.platform),'','![]('+i.crop+')','',i.text,'','Screen: '+i.shot+(i.rect?' · region x='+i.rect.x+' y='+i.rect.y+' '+i.rect.width+'×'+i.rect.height+' of '+i.screen.width+'×'+i.screen.height:' (whole screen)')])].join('\n')+'\n',{mode:0o600});
-  this.save({...record,state:'ready',summary});
-  return {session:this.describe(this.record(record.id)),dir,notes:items.length};
+  this.save({...record,state:'ready',summary,pending:{round,ids:fresh.map(item=>item.id),numbers:Object.fromEntries(fresh.map(item=>[item.id,record.items.indexOf(item)+1]))}});
+  return {session:this.describe(this.record(record.id)),dir,notes:items.length,round};
+ }
+ /** The factory took a round: its notes are marked, and the session goes on while its product is open. */
+ sent(v){
+  const record=this.record(v.id),pending=record.pending;check(pending&&pending.round===Number(v.round),t('Esa ronda de feedback no está preparada.'));
+  // The factory says which notes it took: a round sent twice is the one it already had, not what was added since.
+  const taken=Array.isArray(v.taken)?v.taken.map(Number):null;
+  const items=record.items.map((item,index)=>pending.ids.includes(item.id)&&(!taken||taken.includes(pending.numbers?.[item.id]??index+1))?{...item,round:pending.round}:item),jobId=clean(v.jobId,40)||null;
+  this.save({...record,items,pending:null,round:pending.round,rounds:[...(record.rounds||[]),{round:pending.round,jobId}],jobId,state:this.live.has(record.id)?'open':items.some(item=>!item.round)?'draft':'sent'});
+  return {session:this.describe(this.record(record.id))};
  }
  async disconnect(id,state){
   const s=this.live.get(id);
@@ -322,11 +358,13 @@ export class FeedbackSessions{
   // A product that is still opening is closed as soon as it is there.
   if(entry&&!entry.done){entry.cancelled={...v};return {closed:true,state:'closing'}}
   if(v.sent){await this.disconnect(record.id,'sent');this.save({...this.record(record.id),jobId:clean(v.jobId,40)||null});return {closed:true,state:'sent'}}
+  // A session whose every note reached the factory is done.
+  if(record.rounds?.length&&!v.discard&&record.items.every(item=>item.round)){await this.disconnect(record.id,'sent');return {closed:true,state:'sent'}}
   // Closing with notes keeps them as a draft; discarding, or closing with none, removes the session.
   if(v.discard||!record.items.length){await this.disconnect(record.id);this.service.remove('feedback',record.id);rmSync(this.directory(record.id),{recursive:true,force:true});return {closed:true,state:'discarded'}}
   await this.disconnect(record.id,record.state==='ready'?'ready':'draft');return {closed:true,state:'draft'};
  }
- list(){return {sessions:this.service.all('feedback').filter(r=>['open','draft','ready'].includes(r.state)).slice(0,20).map(r=>({id:r.id,projectId:r.projectId,projectName:r.projectName,platform:r.platform,target:r.target,state:r.state,notes:r.items.length,live:this.live.has(r.id)||this.opening.has(r.id),updatedAt:r.updatedAt}))}}
+ list(){return {sessions:this.service.all('feedback').filter(r=>['open','draft','ready'].includes(r.state)).slice(0,20).map(r=>({id:r.id,projectId:r.projectId,projectName:r.projectName,platform:r.platform,mode:r.mode||'rounds',target:r.target,state:r.state,notes:r.items.length,live:this.live.has(r.id)||this.opening.has(r.id),updatedAt:r.updatedAt}))}}
  async dispatch(method,v){
   if(method==='feedback.targets')return this.targets();
   if(method==='feedback.apps')return this.apps(v);
@@ -337,6 +375,7 @@ export class FeedbackSessions{
   if(method==='feedback.wait')return this.settle(v.id);
   if(method==='feedback.edit')return this.lock(v.id,()=>this.edit(v));
   if(method==='feedback.finish')return this.lock(v.id,()=>this.finish(v));
+  if(method==='feedback.sent')return this.lock(v.id,()=>this.sent(v));
   if(method==='feedback.close')return this.lock(v.id,()=>this.close(v));
   const s=this.session(v.id);
   // Asking for the screen means no note is being written; holding one keeps the frame it is about.

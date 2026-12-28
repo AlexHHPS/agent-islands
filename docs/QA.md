@@ -66,14 +66,17 @@ During a recording, **Añadir nota** stores a timestamped note with its frame.
 
 Open **Feedback** in the sidebar, choose the factory project and the surface: a web address, an iOS simulator or an Android emulator (optionally with the installed app to open). The product is shown live.
 
-- **Use** sends clicks, scrolling and typing to a web page or an Android emulator. An iOS simulator is used in its own Simulator window; the Feedback window follows it.
-- **Capture** (or holding ⌥ while dragging) marks a piece of the screen. Write the note and press Enter; Esc discards it. *Note the whole screen* comments on everything visible.
+- **Use** sends clicks, scrolling and typing to a web page, an Android emulator or an iOS simulator. Touching an iOS simulator needs [AXe](https://github.com/cameroncooke/AXe) (`brew install cameroncooke/axe/axe`, or its release unpacked in `~/Library/Application Support/Agent Islands/tools/axe/`); without it the simulator is used in its own window and the Feedback window follows it.
+- Holding **Control** (or ⌥) turns the pointer into a crosshair: a drag marks a piece of the screen and a click takes the whole screen, and neither reaches the product. **Capture** does the same without holding a key. Write the note and press Enter; Esc discards it. *Note the whole screen* comments on everything visible.
 - Notes can be edited or removed in the list on the right, and a general comment can be added before sending.
-- **Send to the factory** creates one job with every note, its crop and the whole screen. The agent finds them in `.factory-input/` in its workspace; they are never committed. The result waits in Results.
+- A session is a piece of work in the factory, and you choose how it works when you start it:
+  - **In rounds**: gather notes and press **Send to the factory**. The session stays open, and every later send is a new job that starts from the result of the one before, so the rounds build on each other.
+  - **Live**: every note goes to the agent as soon as you save it. It is one job for the whole session: the agent works while you keep looking, each note shows whether it is queued, being worked on or done, with the agent's answer, and **End session** asks for the closing report. A live session left alone for 30 minutes (`FACTORY_LIVE_IDLE_MS`) closes by itself.
+- The agent finds every note, its crop and the whole screen in `.factory-input/` in its workspace; they are never committed. A note that was sent can no longer be edited. The result waits in Results.
 
 The app must already be installed on the simulator or emulator, and a web address must already answer; a session does not build or start the product. A session that is closed without sending stays as a draft and can be resumed. Sessions live in `~/Library/Application Support/Agent Islands/qa/feedback/`; the sign-in state of a web session is kept per project and site.
 
-Local automation can ask the app to open a session with `POST /v1/feedback-sessions` on the factory (`project_id`, `platform` of `web`, `ios` or `android`, and `url` or `device` and `app`), then read `GET /v1/feedback-sessions/<id>` until it names the job.
+Local automation can ask the app to open a session with `POST /v1/feedback-sessions` on the factory (`project_id`, `platform` of `web`, `ios` or `android`, and `url` or `device` and `app`, optionally `mode` of `rounds` or `live`), then read `GET /v1/feedback-sessions/<id>` until it names the job. `GET /v1/feedback/<id>` lists the rounds of a session with their state, and `POST /v1/feedback/<id>/finish` ends a live one.
 
 ## Recipes
 

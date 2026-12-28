@@ -87,6 +87,10 @@ FEEDBACK_START = {
             "app": {"type": "string",
                     "description": ("Installed app to launch: bundle id on ios, package name on android. Omit to let "
                                     "the owner choose in the app.")},
+            "mode": {"type": "string", "enum": ["rounds", "live"],
+                     "description": ("How the factory works on the notes: rounds (the owner gathers notes and sends "
+                                     "them, each send a job that starts from the last) or live (each note reaches "
+                                     "the agent at once, one job for the session). Omit to let the owner choose.")},
         },
         "required": ["project_id", "platform"],
     },

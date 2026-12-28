@@ -28,7 +28,8 @@ try{
  assert.equal(await page.locator('#feedback-device option').textContent(),'iPhone Test · iOS 27.0');
  await page.locator('#feedback-app').fill('com.example.trips');await page.locator('#feedback-start').click();
  const open=await next('operations','feedback.open');
- assert.deepEqual(open.params,{platform:'ios',device:UDID,deviceName:'iPhone Test',app:'com.example.trips',projectId:'trips',projectName:'Trips'});
+ assert.deepEqual(open.params,{platform:'ios',device:UDID,deviceName:'iPhone Test',app:'com.example.trips',mode:'rounds',projectId:'trips',projectName:'Trips'});
+ assert.equal(await page.locator('[name="feedback-work"]:checked').inputValue(),'rounds');
  assert((await page.locator('#feedback-status').textContent()).includes('Arrancando el dispositivo'));
  await answer(open,{result:{session:session(),frame:frame(1)}});
  await page.waitForFunction(()=>document.querySelector('#feedback-frame').naturalWidth===400);
@@ -57,13 +58,23 @@ try{
  // Sending: the session's folder goes to the factory as one job; a refusal keeps the notes.
  await page.locator('#feedback-summary').fill('Va bien');await page.locator('#feedback-send').click();
  const finish=await next('operations','feedback.finish');assert.deepEqual(finish.params,{id:'s1',summary:'Va bien'});
- await answer(finish,{result:{dir:'/qa/feedback/s1',notes:1,session:session()}});
- const job=await next('factory','feedback');assert.deepEqual([job.project,job.dir,job.session],['trips','/qa/feedback/s1',undefined]);
+ await answer(finish,{result:{dir:'/qa/feedback/s1',notes:1,round:1,session:session()}});
+ const job=await next('factory','feedback');assert.deepEqual([job.project,job.dir,job.session,job.mode],['trips','/qa/feedback/s1',undefined,'rounds']);
  await answer(job,{error:'The claude-code harness is not available in Agent Islands right now.'});
  assert.equal(await page.locator('#feedback-status').textContent(),'The claude-code harness is not available in Agent Islands right now.');assert(await page.locator('#feedback-send').isEnabled());
- await page.locator('#feedback-send').click();await answer(await next('operations','feedback.finish'),{result:{dir:'/qa/feedback/s1',notes:1,session:session()}});
- await answer(await next('factory','feedback'),{result:{job:{id:'JOB-9'},notes:1}});
- const closed=await next('operations','feedback.close');assert.deepEqual(closed.params,{id:'s1',sent:true,jobId:'JOB-9'});await answer(closed,{result:{closed:true,state:'sent'}});
+ await page.locator('#feedback-send').click();await answer(await next('operations','feedback.finish'),{result:{dir:'/qa/feedback/s1',notes:1,round:1,session:session()}});
+ await answer(await next('factory','feedback'),{result:{job:{id:'JOB-9'},notes:1,round:1,taken:[1]}});
+ // The round is marked as sent and the session stays open for more notes; its notes can no longer be edited.
+ const marked=await next('operations','feedback.sent');assert.deepEqual(marked.params,{id:'s1',round:1,jobId:'JOB-9',taken:[1]});
+ const sentItem={...item,text:'La lista queda cortada abajo',round:1};
+ await answer(marked,{result:{session:session({items:[sentItem],rounds:[{round:1,jobId:'JOB-9'}]})}});
+ await page.waitForFunction(()=>document.querySelector('#feedback-status').textContent.includes('Ronda 1 enviada: JOB-9'));
+ assert(await page.locator('#feedback-dialog').isVisible());assert(await page.locator('#feedback-send').isDisabled(),'nothing new to send');
+ assert.equal(await page.locator('[data-feedback-text="n1"]').getAttribute('readonly'),'');assert.equal(await page.locator('[data-feedback-remove]').count(),0);
+ await answer(await next('factory','feedbackProgress'),{result:{feedback_id:'s1',mode:'rounds',rounds:[{round:1,notes:[1],state:'working',reply:'',job:{id:'JOB-9',state:'implementing'}}]}});
+ await page.waitForFunction(()=>document.querySelector('.fb-state')?.textContent==='Ronda 1 · Trabajando');
+ await page.locator('#feedback-end').click();
+ const closed=await next('operations','feedback.close');assert.deepEqual(closed.params,{id:'s1'});await answer(closed,{result:{closed:true,state:'sent'}});
  await page.waitForFunction(()=>!document.querySelector('#feedback-sent').hidden);
  assert.equal(await page.locator('#feedback-sent-title').textContent(),'Enviado a la fábrica: JOB-9');assert((await page.locator('#feedback-sent-text').textContent()).startsWith('1 nota · Trips.'));
  await page.locator('#feedback-close').click();assert(!(await page.locator('#feedback-dialog').isVisible()));
@@ -72,23 +83,58 @@ try{
  await page.evaluate(()=>receiveNative({event:'feedbackRequest',data:{requestId:'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',projectId:'portal',projectName:'Portal',platform:'web',url:'https://portal.example/app'}}));
  assert(await page.locator('#feedback-dialog').isVisible());await setup();
  const asked=await next('operations','feedback.open');
- assert.deepEqual(asked.params,{platform:'web',url:'https://portal.example/app',viewport:'desktop',projectId:'portal',projectName:'Portal',requestId:'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'});
+ assert.deepEqual(asked.params,{platform:'web',url:'https://portal.example/app',viewport:'desktop',mode:'rounds',projectId:'portal',projectName:'Portal',requestId:'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'});
  await answer(asked,{result:{session:session({id:'s2',projectId:'portal',projectName:'Portal',platform:'web',interactive:true,requestId:'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'}),frame:{...frame(1),id:'s2',label:'https://portal.example/app'}}});
  await page.waitForFunction(()=>document.querySelector('#feedback-address').value==='https://portal.example/app');
  assert.equal(await page.locator('[data-feedback-mode="use"]').getAttribute('aria-pressed'),'true');
  await page.mouse.click(...await point(200,400));
  const tap=await next('operations','feedback.action');assert.equal(tap.params.action,'tap');assert(Math.abs(tap.params.x-200)<=2&&Math.abs(tap.params.y-400)<=2);await answer(tap,{result:frame(2)});
  await page.locator('#feedback-frame').press('x');assert.deepEqual((({action,text})=>[action,text])((await next('operations','feedback.action')).params),['text','x'],'typing goes to the product');
+ // Control held: the pointer becomes a crosshair, a drag marks a piece and a click takes the whole screen; nothing reaches the product.
+ const [c1,d1]=await point(100,200),[c2,d2]=await point(300,320);
+ await page.mouse.move(c1,d1);await page.keyboard.down('Control');
+ await page.waitForFunction(()=>document.querySelector('#feedback-dialog').dataset.hold==='capture');
+ await page.mouse.down();await page.mouse.move((c1+c2)/2,(d1+d2)/2);await page.mouse.move(c2,d2);await page.mouse.up();await page.keyboard.up('Control');
+ assert(await page.locator('#feedback-note-form').isVisible(),'Control and a drag start a note');assert(await page.evaluate(()=>!document.querySelector('#feedback-dialog').dataset.hold));
+ await page.locator('#feedback-note').press('Escape');assert(await page.locator('#feedback-note-form').isHidden());
+ await page.keyboard.down('Control');await page.mouse.click(c1,d1);await page.keyboard.up('Control');
+ assert(await page.locator('#feedback-note-form').isVisible(),'Control and a click note the whole screen');await page.locator('#feedback-note').press('Escape');
+ assert.equal(await page.evaluate(()=>window.messages.filter(m=>m.params?.action==='tap').length),1,'captures never reach the product');
  await page.locator('#feedback-back').press('c');assert.equal(await page.locator('[data-feedback-mode="capture"]').getAttribute('aria-pressed'),'true','C starts a capture when the product is not being typed into');
  // Closed with no notes: the session is discarded and whoever asked learns that it was closed.
  await page.locator('#feedback-close').click();
  const left=await next('operations','feedback.close');assert.deepEqual(left.params,{id:'s2'});await answer(left,{result:{closed:true,state:'discarded'}});
  assert.equal((await next('factory','feedbackClose')).session,'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee');
 
+ // Live: every saved note goes to the agent at once, its state and the agent's answer show on the note, and ending closes the work.
+ await page.evaluate(()=>receiveNative({event:'feedbackRequest',data:{requestId:'aaaaaaaa-bbbb-cccc-dddd-ffffffffffff',projectId:'portal',projectName:'Portal',platform:'web',url:'https://portal.example/app',mode:'live'}}));
+ await setup();const liveOpen=await next('operations','feedback.open');assert.equal(liveOpen.params.mode,'live');
+ const liveSession=(extra={})=>session({id:'s4',projectId:'portal',projectName:'Portal',platform:'web',interactive:true,mode:'live',requestId:'aaaaaaaa-bbbb-cccc-dddd-ffffffffffff',...extra});
+ await answer(liveOpen,{result:{session:liveSession(),frame:{...frame(1),id:'s4',label:'https://portal.example/app'}}});
+ await page.waitForFunction(()=>document.querySelector('#feedback-address').value==='https://portal.example/app');
+ assert(await page.locator('#feedback-summary').isHidden(),'a live session has no closing comment');
+ await page.locator('#feedback-whole').click();await page.locator('#feedback-note').fill('El botón más grande');await page.locator('#feedback-note').press('Enter');
+ const liveItem={id:'m1',n:1,text:'El botón más grande',label:'portal',thumb:screen};
+ await answer(await next('operations','feedback.note'),{result:{session:liveSession({items:[liveItem]}),item:liveItem}});
+ const liveFinish=await next('operations','feedback.finish');assert.deepEqual(liveFinish.params,{id:'s4',summary:''});
+ await answer(liveFinish,{result:{dir:'/qa/feedback/s4',notes:1,round:1,session:liveSession({items:[liveItem]})}});
+ const liveJob=await next('factory','feedback');assert.deepEqual([liveJob.project,liveJob.mode,liveJob.session],['portal','live','aaaaaaaa-bbbb-cccc-dddd-ffffffffffff']);
+ await answer(liveJob,{result:{job:{id:'JOB-12'},notes:1,round:1,taken:[1]}});
+ await answer(await next('operations','feedback.sent'),{result:{session:liveSession({items:[{...liveItem,round:1}],rounds:[{round:1,jobId:'JOB-12'}]})}});
+ await answer(await next('factory','feedbackProgress'),{result:{feedback_id:'s4',mode:'live',rounds:[{round:1,notes:[1],state:'working',reply:'',job:{id:'JOB-12',state:'implementing'}}]}});
+ await page.waitForFunction(()=>document.querySelector('.fb-state')?.textContent==='Trabajando');
+ await answer(await next('factory','feedbackProgress'),{result:{feedback_id:'s4',mode:'live',rounds:[{round:1,notes:[1],state:'done',reply:'He agrandado el botón.',job:{id:'JOB-12',state:'implementing'}}]}});
+ await page.waitForFunction(()=>document.querySelector('.fb-reply')?.textContent==='He agrandado el botón.');assert.equal(await page.locator('.fb-state').textContent(),'Hecho');
+ await page.locator('#feedback-end').click();
+ const ended=await next('factory','feedbackFinish');assert.equal(ended.feedback,'s4');await answer(ended,{result:{closed:true}});
+ await answer(await next('operations','feedback.close'),{result:{closed:true,state:'sent'}});
+ await page.waitForFunction(()=>!document.querySelector('#feedback-sent').hidden);assert.equal(await page.locator('#feedback-sent-title').textContent(),'Enviado a la fábrica: JOB-12');
+ await page.locator('#feedback-close').click();
+
  // Notes left unsent come back as a draft that can be continued.
  await page.locator('#open-feedback').click();await setup([{id:'s3',projectId:'trips',projectName:'Trips',platform:'android',state:'draft',notes:2,live:false}]);
  assert((await page.locator('#feedback-drafts').textContent()).includes('Android · 2 notas'));
  await page.locator('[data-feedback-resume="s3"]').click();assert.deepEqual((await next('operations','feedback.resume')).params,{id:'s3'});
  assert.deepEqual(errors,[]);
- console.log('PASS feedback window: project and device setup, live screen, drag to note with screen coordinates, whole-screen note, edits, send to the factory with a refused attempt, a requested web session used from the window, closing reported, drafts');
+ console.log('PASS feedback window: project and device setup, live screen, drag to note with screen coordinates, whole-screen note, edits, send to the factory with a refused attempt, a requested web session used from the window, closing reported, rounds with the session kept open, a live session with state and answer per note, drafts');
 }finally{await browser.close()}

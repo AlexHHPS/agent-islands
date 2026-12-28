@@ -9,7 +9,7 @@ import {TERMINAL_STATES,ACTIVE_STATES} from './states.mjs';
 import {readUsage,budget,claudeWindows} from '../night/usage.mjs';
 import {mergeResult,ReviewError} from './review.mjs';
 import {addProject,removeProject,publicProject,ProjectError} from './projects.mjs';
-import {readFeedback,stageFeedback,dropInput,feedbackJob,FeedbackError,PLATFORMS} from './feedback.mjs';
+import {readFeedback,stageFeedback,dropInput,feedbackJob,turnPrompt,FeedbackError,PLATFORMS} from './feedback.mjs';
 import {randomUUID} from 'node:crypto';
 
 const MAX_BODY=64*1024;
@@ -27,6 +27,16 @@ async function readJson(req){
 }
 
 export function createApi({store,runner,control,config,projects,principals=()=>[]}){
+ // A round sent by rounds is as far as its job; a live round is as far as its turn, unless the job ended without it.
+ const feedbackProgress=id=>{
+  const rounds=store.rounds(id);if(!rounds.length)throw new HttpError(404,'not_found','Nothing was sent for this feedback session.');
+  return {feedback_id:id,mode:rounds[0].mode,rounds:rounds.map(r=>{
+   const job=store.job(r.job_id),ended=['failed','cancelled','blocked'].includes(job.state)?job.state:null;
+   const first=r.mode==='live'&&r.state==='queued'&&!r.input_dir&&job.state==='implementing';
+   const state=r.mode==='live'?(r.state==='done'?'done':ended||(first?'working':r.state)):job.state==='queued'?'queued':ACTIVE_STATES.includes(job.state)?'working':job.state==='ready_for_review'?'done':job.state;
+   return {round:r.round,notes:JSON.parse(r.notes),state,reply:r.reply??null,job:{id:job.id,state:job.state,changed:job.changed,review:job.review}};
+  })};
+ };
  const jobOr404=key=>{const id=parseJobKey(key),row=id&&store.jobRow(id);if(!row)throw new HttpError(404,'not_found','The job does not exist.');return row};
  const routes=[
   ['GET',/^\/v1\/health$/,()=>[200,{api:'ok',db:store.get('SELECT 1 AS ok').ok===1?'ok':'error',daemon_connected:control.connected,version:control.connected&&control.health?.version||config.version,harnesses:control.harnesses,profiles:control.profiles}]],
@@ -73,18 +83,44 @@ export function createApi({store,runner,control,config,projects,principals=()=>[
    }
    let feedback;
    try{feedback=readFeedback(config.feedbackRoot,body.dir)}catch(error){if(error instanceof FeedbackError)return [400,invalid(error.message)];throw error}
-   // Sending again after a lost answer finds the job that was already created.
-   if(asked&&asked.state!=='open'&&!(asked.state==='sent'&&asked.job_id&&store.jobRow(asked.job_id)?.idempotency_key==='feedback-'+feedback.id))return [409,{error:{code:'invalid_state',message:'The feedback session is already '+asked.state+'.'}}];
+   const mode=body.mode??'rounds';
+   if(!['rounds','live'].includes(mode))return [400,invalid('mode must be rounds or live.')];
+   // Sending again after a lost answer finds the round that was already taken.
+   const before=store.rounds(feedback.id),known=before.find(r=>r.round===feedback.round);
+   if(known)return [200,{job:store.job(known.job_id),notes:feedback.notes.length,round:known.round,taken:JSON.parse(known.notes)}];
+   // A requested session is sent once; the same session may go on sending rounds.
+   if(asked&&asked.state!=='open'&&!(asked.state==='sent'&&before.length))return [409,{error:{code:'invalid_state',message:'The feedback session is already '+asked.state+'.'}}];
+   const notes=feedback.notes.map(n=>n.n);
+   // Live: every later note is a turn of the session's one job, which the runner hands to its agent.
+   // Once that job has ended (closed, idle, failed or cancelled) the next note starts a new one from the last result.
+   const last=before.at(-1),job=last?.mode==='live'?store.jobRow(last.job_id):null;
+   if(job&&!(job.live_closed||TERMINAL_STATES.includes(job.state)||job.state==='blocked'||job.cancel_requested)){
+    if(mode!=='live')return [409,{error:{code:'invalid_state',message:'This feedback session is live; its notes go to '+store.job(job.id).id+'.'}}];
+    store.addRound({feedback_id:feedback.id,round:feedback.round,job_id:job.id,mode:'live',state:'queued',prompt:turnPrompt(feedback),input_dir:stageFeedback(config.home,feedback),notes});
+    return [201,{job:store.job(job.id),notes:feedback.notes.length,round:feedback.round,taken:notes}];
+   }
    const source=asked?{channel:asked.channel,source_message_id:asked.source_message_id,principal:asked.principal}:{channel:'local',source_message_id:'feedback-'+feedback.id,principal:'owner'};
-   const checked=validateJobBody({project_id:body.project_id,...feedbackJob(feedback,body.title),base_commit:null,execution:body.execution,source,idempotency_key:'feedback-'+feedback.id},{projects:registered,harnesses:control.harnesses,profiles:control.profiles,hasPrincipal:id=>(id==='owner'||named.includes(id))&&store.hasPrincipal(id)});
+   const previous=before.at(-1);
+   const checked=validateJobBody({project_id:body.project_id,...feedbackJob(feedback,body.title,mode),base_commit:null,execution:body.execution,source,idempotency_key:'feedback-'+feedback.id+(feedback.round>1?'-r'+feedback.round:'')},{projects:registered,harnesses:control.harnesses,profiles:control.profiles,hasPrincipal:id=>(id==='owner'||named.includes(id))&&store.hasPrincipal(id)});
    if(checked.error)return [400,checked];
    // The files are in place before the job exists: the runner may claim it at once.
    const input=stageFeedback(config.home,feedback);
    let outcome;
-   try{outcome=store.createJob({...checked.value,input_dir:input})}catch(error){dropInput(config.home,input);throw error}
+   try{outcome=store.createJob({...checked.value,input_dir:input,live:mode==='live',after_job:previous?.job_id??null})}catch(error){dropInput(config.home,input);throw error}
    if(!outcome.created)dropInput(config.home,input);
-   else{if(asked)store.closeFeedbackSession(asked.id,'sent',parseJobKey(outcome.job.id));setImmediate(()=>runner.tick())}
-   return [outcome.created?201:200,{job:outcome.job,notes:feedback.notes.length}];
+   else{
+    store.addRound({feedback_id:feedback.id,round:feedback.round,job_id:parseJobKey(outcome.job.id),mode,state:'queued',prompt:'',notes});
+    if(asked)store.closeFeedbackSession(asked.id,'sent',parseJobKey(outcome.job.id));setImmediate(()=>runner.tick());
+   }
+   return [outcome.created?201:200,{job:outcome.job,notes:feedback.notes.length,round:feedback.round,taken:notes}];
+  }],
+  // Where a feedback session's rounds stand: the job behind each, and what a live session's agent answered to each note.
+  ['GET',/^\/v1\/feedback\/([0-9a-f-]{36})$/,(req,url,[id])=>[200,feedbackProgress(id)]],
+  // The owner ended a live session: its agent finishes, writes the report and the job goes on to its checks.
+  ['POST',/^\/v1\/feedback\/([0-9a-f-]{36})\/finish$/,(req,url,[id])=>{
+   const live=store.rounds(id).findLast(r=>r.mode==='live');
+   if(live&&!store.jobRow(live.job_id).live_closed){store.closeLive(live.job_id);store.addEvent(live.job_id,'live_closed',{idle:false})}
+   return [200,feedbackProgress(id)];
   }],
   // Someone the owner trusts asks for a feedback session: Agent Islands opens it on this Mac and the owner does the rest.
   ['POST',/^\/v1\/feedback-sessions$/,async req=>{
@@ -96,12 +132,13 @@ export function createApi({store,runner,control,config,projects,principals=()=>[
    if(!short(body.url,2000)||!short(body.device,120)||!short(body.app,200))return [400,invalid('url, device and app must be short texts.')];
    if(body.url&&!(body.platform==='web'?/^https?:\/\/[^\s]+$/i:/^[a-z][a-z0-9+.-]*:\/\/[^\s]+$/i).test(body.url))return [400,invalid('url must be an address the platform can open.')];
    if(body.platform==='web'&&!body.url)return [400,invalid('A web feedback session needs a url.')];
+   if(body.mode!==undefined&&body.mode!==null&&!['rounds','live'].includes(body.mode))return [400,invalid('mode must be rounds or live.')];
    const s=body.source,text=(value,max)=>typeof value==='string'&&value.trim().length>0&&value.length<=max;
    if(!text(s?.channel,40)||!text(s.source_message_id,200)||!text(s.principal,200))return [400,invalid('source.channel, source.source_message_id and source.principal are required.')];
    if(!((s.principal==='owner'||named.includes(s.principal))&&store.hasPrincipal(s.principal)))return [400,invalid('The principal is not registered.')];
    if(!control.connected)throw new HttpError(409,'app_unavailable','Agent Islands is not open on this Mac, so nobody can start the session.');
    const id=randomUUID(),target={url:body.url||null,device:body.device||null,app:body.app||null};
-   try{await control.request('feedback.open',{requestId:id,projectId:project.id,projectName:project.name,platform:body.platform,...target},10000)}
+   try{await control.request('feedback.open',{requestId:id,projectId:project.id,projectName:project.name,platform:body.platform,...target,...(body.mode?{mode:body.mode}:{})},10000)}
    catch(error){throw new HttpError(409,'app_unavailable','Agent Islands could not open the feedback session: '+String(error.message).slice(0,200))}
    return [201,{session:store.createFeedbackSession({id,project_id:project.id,platform:body.platform,target,source:{channel:s.channel,source_message_id:s.source_message_id,principal:s.principal}})}];
   }],

@@ -13,7 +13,7 @@ export const isProfile=value=>typeof value==='string'&&PROFILE.test(value);
 export function loadConfig(env=process.env){
  const home=env.FACTORY_HOME||join(support,'factory');
  for(const dir of [home,join(home,'artifacts'),join(home,'workspaces'),join(home,'inputs')]){mkdirSync(dir,{recursive:true,mode:0o700});chmodSync(dir,0o700)}
- return {home,port:Number(env.FACTORY_PORT||8787),controlSocket:env.FACTORY_CONTROL_SOCK||join(support,'control/control.sock'),feedbackRoot:env.FACTORY_FEEDBACK_ROOT||join(support,'qa/feedback'),token:ensureToken(join(home,'token')),projectsFile:ensureProjects(join(home,'projects.json')),version:packageVersion()};
+ return {home,port:Number(env.FACTORY_PORT||8787),controlSocket:env.FACTORY_CONTROL_SOCK||join(support,'control/control.sock'),feedbackRoot:env.FACTORY_FEEDBACK_ROOT||join(support,'qa/feedback'),liveIdleMs:Number(env.FACTORY_LIVE_IDLE_MS)||30*60*1000,token:ensureToken(join(home,'token')),projectsFile:ensureProjects(join(home,'projects.json')),version:packageVersion()};
 }
 
 function ensureToken(file){

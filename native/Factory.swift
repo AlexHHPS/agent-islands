@@ -11,7 +11,7 @@ extension AppDelegate {
         let token = (try? String(contentsOf: support.appendingPathComponent("factory/token"), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !token.isEmpty else { finish(["error": L("La fábrica no está instalada en este Mac."), "unavailable": true]); return }
         if method == "pickFolder" { factoryPickFolder(finish); return }
-        let forProject = ["addProject", "removeProject"].contains(method), forFeedback = ["feedback", "feedbackClose"].contains(method)
+        let forProject = ["addProject", "removeProject"].contains(method), forFeedback = ["feedback", "feedbackClose", "feedbackProgress", "feedbackFinish"].contains(method)
         guard method == "list" || forProject || forFeedback || job.range(of: "^JOB-[1-9][0-9]{0,15}$", options: .regularExpression) != nil else { finish(["error": L("Ese trabajo no existe.")]); return }
         var payload: Data?
         let calls: [(String, String)]
@@ -30,6 +30,10 @@ extension AppDelegate {
         case "feedbackClose":
             guard let session = body["session"] as? String, UUID(uuidString: session) != nil else { finish(["error": L("La sesión de feedback no está disponible.")]); return }
             calls = [("POST", "/v1/feedback-sessions/" + session.lowercased() + "/close")]
+        case "feedbackProgress", "feedbackFinish":
+            // Where the rounds of a feedback session stand, and the end of a live one.
+            guard let id = body["feedback"] as? String, UUID(uuidString: id) != nil else { finish(["error": L("La sesión de feedback no está disponible.")]); return }
+            calls = method == "feedbackProgress" ? [("GET", "/v1/feedback/" + id.lowercased())] : [("POST", "/v1/feedback/" + id.lowercased() + "/finish")]
         case "removeProject":
             guard !project.isEmpty, let id = project.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { finish(["error": L("Ese proyecto no existe.")]); return }
             calls = [("DELETE", "/v1/projects/" + id)]

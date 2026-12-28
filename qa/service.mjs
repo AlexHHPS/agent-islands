@@ -53,7 +53,7 @@ export class QAService {
  }
  release(resource,owner){this.db.prepare('DELETE FROM leases WHERE resource=? AND owner=?').run(resource,owner);return {released:true}}
  environment(id){const env=this.get('environment',id);ensure(env,t('El entorno no está registrado.'));return env}
- async health(){let executable=null,available=false;try{const b=await this.browser();executable=b.executablePath();available=existsSync(executable)}catch{}return {protocolVersion:7,browserSessions:this.browsers.sessions.size,node:process.version,browserAvailable:available,executable,activeRuns:this.active.size,loginWindows:this.logins.size,checkedAt:now()}}
+ async health(){let executable=null,available=false;try{const b=await this.browser();executable=b.executablePath();available=existsSync(executable)}catch{}return {protocolVersion:8,browserSessions:this.browsers.sessions.size,node:process.version,browserAvailable:available,executable,activeRuns:this.active.size,loginWindows:this.logins.size,checkedAt:now()}}
  async install(){
   ensure(!this.installing,t('La instalación ya está en curso.'));this.installing=true;
   const id='chromium';this.put('installation',{id,status:'running',startedAt:now()});
@@ -219,7 +219,7 @@ export async function call(root,method,params={}){
 }
 async function ensureServer(root){
  let previous;try{previous=await call(root,'health')}catch{}
- if(previous?.protocolVersion===7)return;
+ if(previous?.protocolVersion===8)return;
  if(previous){
   const state=await call(root,'snapshot');ensure(!previous.activeRuns&&!previous.loginWindows&&!previous.browserSessions&&!state.installations?.some(i=>i.status==='running'),t('El servicio de QA anterior tiene operaciones activas. Termínalas antes de usar el workspace.'));
   await call(root,'shutdown');

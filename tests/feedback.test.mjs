@@ -50,6 +50,8 @@ fake('adb',[
 ]);
 fake('emulator',['if(a[0]==="-list-avds")console.log("Pixel_Test");else fs.writeFileSync(root+"/emulator-running","1");']);
 fake('open',[]);
+// AXe is optional: it answers only once the test says it is installed.
+fake('axe',['if(!fs.existsSync(root+"/axe-on"))process.exit(1);','if(a.includes("displays"))console.log(JSON.stringify({data:{result:{activeScreen:{scale:2,width:200,height:400}}}}));']);
 const calls=()=>readFileSync(log,'utf8').split('\n').filter(Boolean);
 
 const server=createServer((req,res)=>{res.setHeader('content-type','text/html');res.end('<!doctype html><style>body{margin:0;font:24px sans-serif}#save{position:absolute;left:100px;top:200px;width:300px;height:80px;background:#c33;color:#fff}</style><h1>Viaje a Cádiz</h1><button id="save" onclick="document.querySelector(\'h1\').textContent=\'Guardado\'">Guardar</button>')});
@@ -108,7 +110,14 @@ try{
  assert.equal(ios.session.interactive,false);assert.deepEqual([ios.frame.width,ios.frame.height],[400,800]);assert.equal(ios.session.requestId,'asked-1');
  for(const expected of ['xcrun simctl boot '+UDID,'xcrun simctl bootstatus '+UDID+' -b','open -a Simulator --args -CurrentDeviceUDID '+UDID,'xcrun simctl launch '+UDID+' com.example.trips'])assert(calls().includes(expected),expected);
  await assert.rejects(service.dispatch('feedback.action',{id:ios.session.id,action:'tap',x:10,y:10}),/Simulador/);
- const phone=await service.dispatch('feedback.note',{id:ios.session.id,seq:ios.frame.seq,rect:{x:50,y:100,width:200,height:120},text:'La lista queda cortada'});
+ // With AXe the same simulator is used from the window: touches travel in points, not in the pixels of the capture.
+ writeFileSync(join(root,'axe-on'),'1');const simulator=service.feedback.live.get(ios.session.id).driver;await simulator.touch();
+ assert.equal((await service.dispatch('feedback.get',{id:ios.session.id})).session.interactive,true);
+ await service.dispatch('feedback.action',{id:ios.session.id,action:'tap',x:120,y:300});assert(calls().includes('axe tap -x 60 -y 150 --udid '+UDID));
+ await service.dispatch('feedback.action',{id:ios.session.id,action:'swipe',x1:200,y1:600,x2:200,y2:200,ms:300});assert(calls().includes('axe swipe --start-x 100 --start-y 300 --end-x 100 --end-y 100 --duration 0.3 --udid '+UDID));
+ await service.dispatch('feedback.action',{id:ios.session.id,action:'text',text:'hola mundo'});assert(calls().includes('axe type --stdin --udid '+UDID));
+ await service.dispatch('feedback.action',{id:ios.session.id,action:'key',key:'Enter'});assert(calls().includes('axe key 40 --udid '+UDID));
+ const phone=await service.dispatch('feedback.note',{id:ios.session.id,seq:(await service.dispatch('feedback.frame',{id:ios.session.id,since:0})).seq,rect:{x:50,y:100,width:200,height:120},text:'La lista queda cortada'});
  assert.deepEqual(imageSize(readFileSync(join(phone.session.dir,phone.item.crop))),{width:200,height:120});assert.equal(phone.item.label,'com.example.trips');
 
  // Android: a stopped emulator is started, the app launched, and what the owner does reaches the device.
@@ -126,6 +135,25 @@ try{
  assert.deepEqual((await service.dispatch('feedback.apps',{platform:'android',device:'emulator-5554'})).apps.map(a=>a.id),['com.example.other','com.example.trips']);
  assert.deepEqual(await service.dispatch('feedback.close',droid),{closed:true,state:'discarded'},'a session with no notes leaves nothing behind');assert(!existsSync(android.session.dir));
 
+ // A work session: notes go to the factory in rounds while the session stays open, and a sent note is no longer edited.
+ const work=await service.dispatch('feedback.open',{projectId:'trips',projectName:'Trips',platform:'web',url,mode:'live'});
+ const wid=work.session.id;assert.equal(work.session.mode,'live');
+ const one=await service.dispatch('feedback.note',{id:wid,seq:work.frame.seq,rect:{x:100,y:200,width:300,height:80},text:'Primera nota'});
+ const round1=await service.dispatch('feedback.finish',{id:wid});assert.deepEqual([round1.round,round1.notes],[1,1]);
+ assert.equal(readFeedback(join(root,'feedback'),round1.dir).round,1);
+ await assert.rejects(service.dispatch('feedback.sent',{id:wid,round:5,jobId:'JOB-1'}),/no está preparada/);
+ const marked1=await service.dispatch('feedback.sent',{id:wid,round:1,jobId:'JOB-1',taken:[1]});
+ assert.equal(marked1.session.items[0].round,1);assert.equal(marked1.session.state,'open');assert.deepEqual(marked1.session.rounds.map(r=>[r.round,r.jobId]),[[1,'JOB-1']]);
+ await assert.rejects(service.dispatch('feedback.edit',{id:wid,itemId:one.item.id,text:'Otra cosa'}),/ya se envió/);
+ await assert.rejects(service.dispatch('feedback.finish',{id:wid}),Error,'nothing new to send');
+ await service.dispatch('feedback.note',{id:wid,text:'Segunda nota'});
+ const round2=await service.dispatch('feedback.finish',{id:wid});assert.deepEqual([round2.round,round2.notes],[2,1]);
+ const second=readFeedback(join(root,'feedback'),round2.dir);assert.equal(second.round,2);assert.deepEqual(second.notes.map(n=>[n.n,n.text]),[[2,'Segunda nota']],'a round carries only its notes, numbered as in the session');
+ assert(feedbackJob(second,undefined,'rounds').prompt.includes('round 2'));
+ await service.dispatch('feedback.sent',{id:wid,round:2,jobId:'JOB-1',taken:[2]});
+ assert.equal((await service.dispatch('feedback.list',{})).sessions.find(s=>s.id===wid).mode,'live');
+ assert.deepEqual(await service.dispatch('feedback.close',{id:wid}),{closed:true,state:'sent'},'a session whose notes all went out is sent, not a draft');
+
  // Notes survive the service: the session comes back as a draft that can be resumed or sent as it is.
  await service.close();service=new QAService(root,launch);
  const drafts=(await service.dispatch('feedback.list',{})).sessions;assert.deepEqual(drafts.map(d=>[d.platform,d.state,d.notes,d.live]),[['ios','draft',1,false]]);
@@ -133,5 +161,5 @@ try{
  assert.deepEqual(await service.dispatch('feedback.close',{id:ios.session.id}),{closed:true,state:'draft'});
  assert.equal((await service.dispatch('feedback.finish',{id:ios.session.id})).notes,1,'a draft can be sent without reopening the product');
  assert.deepEqual(await service.dispatch('feedback.close',{id:ios.session.id,discard:true}),{closed:true,state:'discarded'});
- console.log('PASS feedback sessions: live web page with clicks, notes with crop and whole screen, edits, folder the factory accepts, iOS simulator boot/launch/capture, Android emulator start/launch/input with quoted text, session limit, drafts and resume');
+ console.log('PASS feedback sessions: live web page with clicks, notes with crop and whole screen, edits, folder the factory accepts, iOS simulator boot/launch/capture, Android emulator start/launch/input with quoted text, session limit, drafts and resume, rounds sent while the session stays open');
 }finally{if(service.db.isOpen)await service.close();server.closeAllConnections();await new Promise(r=>server.close(r));rmSync(root,{recursive:true,force:true})}
