@@ -84,6 +84,8 @@ class FakeFactory:
         self.implementer = "claude-code"
         self.usage: list[dict] = []
         self.principals: set[str] = {"owner", "instinct", "muse"}
+        self.feedback_sessions: dict[str, dict] = {}
+        self.app_open = True
 
     def handle(self, method: str, path: str, headers: dict, body: dict | None) -> tuple[int, dict, dict]:
         self.requests.append({"method": method, "path": path, "headers": headers, "body": body})
@@ -104,6 +106,17 @@ class FakeFactory:
             return 200, {"projects": [{"id": "factory-demo", "name": "factory-demo",
                                        "harnesses": ["claude-code", "codex", "pi", "vibe", "hermes"], "profile": "claude-work",
                                        "implementer": self.implementer, "allowed_profiles": self.allowed_profiles}]}, {}
+        if parts == ["v1", "feedback-sessions"] and method == "POST":
+            if not self.app_open:
+                return 409, {"error": {"code": "app_unavailable", "message": "Agent Islands is not open on this Mac."}}, {}
+            session_id = f"00000000-0000-4000-8000-{len(self.feedback_sessions) + 1:012d}"
+            self.feedback_sessions[session_id] = {"id": session_id, "project_id": (body or {}).get("project_id"),
+                                                  "platform": (body or {}).get("platform"), "state": "open", "job_id": None}
+            return 201, {"session": self.feedback_sessions[session_id]}, {}
+        if len(parts) == 3 and parts[:2] == ["v1", "feedback-sessions"]:
+            if parts[2] not in self.feedback_sessions:
+                return 404, {"error": {"code": "not_found", "message": "The feedback session does not exist."}}, {}
+            return 200, {"session": self.feedback_sessions[parts[2]]}, {}
         if parts == ["v1", "jobs"] and method == "POST":
             return self._create(body or {})
         if parts == ["v1", "jobs"]:

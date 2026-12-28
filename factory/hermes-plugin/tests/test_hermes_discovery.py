@@ -94,7 +94,7 @@ def test_tool_refuses_without_a_bound_local_turn(hermes_home, factory, monkeypat
 # The toolsets a factory job on the hermes implementer can get (native/HermesAdapter.swift passes nothing else to -t).
 IMPLEMENTER_TOOLSETS = ["file", "terminal"]
 FACTORY_TOOLS = {"project_list", "job_create", "job_get", "job_cancel", "artifact_list", "job_list", "job_report",
-                 "capacity"}
+                 "capacity", "feedback_start", "feedback_status"}
 
 
 def _tool_names(enabled):

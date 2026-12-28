@@ -1,0 +1,94 @@
+import {chromium} from 'playwright';
+import assert from 'node:assert/strict';
+import {pathToFileURL} from 'node:url';
+import {resolve} from 'node:path';
+// The feedback window against a stubbed native side: what it asks the QA service and the factory, and what it shows.
+const browser=await chromium.launch({headless:true});
+try{
+ const page=await browser.newPage({viewport:{width:1512,height:960}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.addInitScript(()=>{window.messages=[];window.webkit={messageHandlers:{native:{postMessage:m=>messages.push(m)}}}});
+ await page.goto(pathToFileURL(resolve('ui/index.html')).href);
+ await page.evaluate(()=>receiveNative({event:'snapshot',data:{native:true,projects:[],agents:[],profiles:[],binaries:{},docker:{containers:[]}}}));
+ // Each request is answered once: the newest one of its kind that has no answer yet.
+ const next=async(action,method)=>(await page.waitForFunction(([action,method])=>{window.answered??=new Set();const m=messages.filter(m=>m.action===action&&m.method===method&&!answered.has(m.requestId)).at(-1);if(m)answered.add(m.requestId);return m},[action,method])).jsonValue();
+ const answer=(request,fields)=>page.evaluate(([request,fields])=>receiveNative({event:request.action==='factory'?'factoryResult':'operationsResult',data:{requestId:request.requestId,method:request.method,...fields}}),[request,fields]);
+ const screen='data:image/svg+xml;base64,'+Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="800"><rect width="400" height="800" fill="#dde"/></svg>').toString('base64');
+ const frame=seq=>({id:'s1',seq,image:screen,width:400,height:800,label:'com.example.trips'});
+ const session=(extra={})=>({id:'s1',projectId:'trips',projectName:'Trips',platform:'ios',interactive:false,requestId:null,state:'open',items:[],dir:'/qa/feedback/s1',...extra});
+ const UDID='11111111-2222-3333-4444-555555555555';
+ const targets={ios:{available:true,devices:[{id:UDID,name:'iPhone Test',state:'stopped',detail:'iOS 27.0'}]},android:{available:false,devices:[],message:'adb'}};
+ const setup=async(drafts=[])=>{await answer(await next('factory','list'),{result:{jobs:[],projects:[{id:'trips',name:'Trips'},{id:'portal',name:'Portal'}]}});await answer(await next('operations','feedback.targets'),{result:targets});await answer(await next('operations','feedback.list'),{result:{sessions:drafts}})};
+ const point=async(x,y)=>{const box=await page.locator('#feedback-frame').boundingBox();return [box.x+x*box.width/400,box.y+y*box.height/800]};
+
+ // The owner starts a session on the simulator: the device and the app are chosen, the screen appears.
+ await page.locator('#open-feedback').click();assert(await page.locator('#feedback-dialog').isVisible());await setup();
+ assert.deepEqual(await page.locator('#feedback-project option').allTextContents(),['Trips','Portal']);
+ await page.locator('[data-feedback-platform="android"]').click();assert.equal(await page.locator('#feedback-device-hint').textContent(),'No se encontraron las herramientas de Android en este Mac.');
+ await page.locator('[data-feedback-platform="ios"]').click();assert(await page.locator('#feedback-web-fields').isHidden());
+ assert.equal(await page.locator('#feedback-device option').textContent(),'iPhone Test · iOS 27.0');
+ await page.locator('#feedback-app').fill('com.example.trips');await page.locator('#feedback-start').click();
+ const open=await next('operations','feedback.open');
+ assert.deepEqual(open.params,{platform:'ios',device:UDID,deviceName:'iPhone Test',app:'com.example.trips',projectId:'trips',projectName:'Trips'});
+ assert((await page.locator('#feedback-status').textContent()).includes('Arrancando el dispositivo'));
+ await answer(open,{result:{session:session(),frame:frame(1)}});
+ await page.waitForFunction(()=>document.querySelector('#feedback-frame').naturalWidth===400);
+ assert.equal(await page.locator('#feedback-where').textContent(),'Trips · iOS');assert(await page.locator('#feedback-modes').isHidden(),'the simulator is used in its own window');
+ assert(await page.locator('#feedback-send').isDisabled());assert((await page.locator('#feedback-notes').textContent()).includes('Aún no hay notas'));
+
+ // Drag over a piece of the screen, write, Enter: one note with the region in screen pixels.
+ const [x1,y1]=await point(100,200),[x2,y2]=await point(300,320);
+ await page.mouse.move(x1,y1);await page.mouse.down();await page.mouse.move((x1+x2)/2,(y1+y2)/2);await page.mouse.move(x2,y2);await page.mouse.up();
+ assert(await page.locator('#feedback-note-form').isVisible());assert(await page.locator('#feedback-selection').isVisible());
+ await page.locator('#feedback-note').fill('La lista queda cortada');await page.locator('#feedback-note').press('Enter');
+ const note=await next('operations','feedback.note');assert.equal(note.params.text,'La lista queda cortada');assert.equal(note.params.seq,1);
+ for(const [key,expected] of Object.entries({x:100,y:200,width:200,height:120}))assert(Math.abs(note.params.rect[key]-expected)<=2,key+' '+note.params.rect[key]);
+ const item={id:'n1',n:1,text:'La lista queda cortada',label:'com.example.trips',thumb:screen};
+ await answer(note,{result:{session:session({items:[item]}),item}});
+ await page.waitForFunction(()=>document.querySelector('#feedback-note-form').hidden);
+ assert.equal(await page.locator('#feedback-count').textContent(),'1');assert.equal(await page.locator('[data-feedback-text="n1"]').inputValue(),'La lista queda cortada');
+ // A click without a drag asks for one; the whole screen can be noted too, and Escape gives up on a note.
+ await page.mouse.click(x1,y1);assert((await page.locator('#feedback-status').textContent()).includes('Arrastra'));
+ await page.locator('#feedback-whole').click();assert(await page.locator('#feedback-note-form').isVisible());await page.locator('#feedback-note').press('Escape');
+ assert(await page.locator('#feedback-note-form').isHidden());assert(await page.locator('#feedback-dialog').isVisible(),'Escape closes the note, not the session');
+ await page.locator('[data-feedback-text="n1"]').fill('La lista queda cortada abajo');await page.locator('#feedback-summary').click();
+ const edit=await next('operations','feedback.edit');assert.deepEqual(edit.params,{id:'s1',itemId:'n1',text:'La lista queda cortada abajo'});
+ await answer(edit,{result:{session:session({items:[{...item,text:'La lista queda cortada abajo'}]})}});
+
+ // Sending: the session's folder goes to the factory as one job; a refusal keeps the notes.
+ await page.locator('#feedback-summary').fill('Va bien');await page.locator('#feedback-send').click();
+ const finish=await next('operations','feedback.finish');assert.deepEqual(finish.params,{id:'s1',summary:'Va bien'});
+ await answer(finish,{result:{dir:'/qa/feedback/s1',notes:1,session:session()}});
+ const job=await next('factory','feedback');assert.deepEqual([job.project,job.dir,job.session],['trips','/qa/feedback/s1',undefined]);
+ await answer(job,{error:'The claude-code harness is not available in Agent Islands right now.'});
+ assert.equal(await page.locator('#feedback-status').textContent(),'The claude-code harness is not available in Agent Islands right now.');assert(await page.locator('#feedback-send').isEnabled());
+ await page.locator('#feedback-send').click();await answer(await next('operations','feedback.finish'),{result:{dir:'/qa/feedback/s1',notes:1,session:session()}});
+ await answer(await next('factory','feedback'),{result:{job:{id:'JOB-9'},notes:1}});
+ const closed=await next('operations','feedback.close');assert.deepEqual(closed.params,{id:'s1',sent:true,jobId:'JOB-9'});await answer(closed,{result:{closed:true,state:'sent'}});
+ await page.waitForFunction(()=>!document.querySelector('#feedback-sent').hidden);
+ assert.equal(await page.locator('#feedback-sent-title').textContent(),'Enviado a la fábrica: JOB-9');assert((await page.locator('#feedback-sent-text').textContent()).startsWith('1 nota · Trips.'));
+ await page.locator('#feedback-close').click();assert(!(await page.locator('#feedback-dialog').isVisible()));
+
+ // A session someone asked for opens by itself, on the web page they named, and is used from the window.
+ await page.evaluate(()=>receiveNative({event:'feedbackRequest',data:{requestId:'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',projectId:'portal',projectName:'Portal',platform:'web',url:'https://portal.example/app'}}));
+ assert(await page.locator('#feedback-dialog').isVisible());await setup();
+ const asked=await next('operations','feedback.open');
+ assert.deepEqual(asked.params,{platform:'web',url:'https://portal.example/app',viewport:'desktop',projectId:'portal',projectName:'Portal',requestId:'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'});
+ await answer(asked,{result:{session:session({id:'s2',projectId:'portal',projectName:'Portal',platform:'web',interactive:true,requestId:'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'}),frame:{...frame(1),id:'s2',label:'https://portal.example/app'}}});
+ await page.waitForFunction(()=>document.querySelector('#feedback-address').value==='https://portal.example/app');
+ assert.equal(await page.locator('[data-feedback-mode="use"]').getAttribute('aria-pressed'),'true');
+ await page.mouse.click(...await point(200,400));
+ const tap=await next('operations','feedback.action');assert.equal(tap.params.action,'tap');assert(Math.abs(tap.params.x-200)<=2&&Math.abs(tap.params.y-400)<=2);await answer(tap,{result:frame(2)});
+ await page.locator('#feedback-frame').press('x');assert.deepEqual((({action,text})=>[action,text])((await next('operations','feedback.action')).params),['text','x'],'typing goes to the product');
+ await page.locator('#feedback-back').press('c');assert.equal(await page.locator('[data-feedback-mode="capture"]').getAttribute('aria-pressed'),'true','C starts a capture when the product is not being typed into');
+ // Closed with no notes: the session is discarded and whoever asked learns that it was closed.
+ await page.locator('#feedback-close').click();
+ const left=await next('operations','feedback.close');assert.deepEqual(left.params,{id:'s2'});await answer(left,{result:{closed:true,state:'discarded'}});
+ assert.equal((await next('factory','feedbackClose')).session,'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee');
+
+ // Notes left unsent come back as a draft that can be continued.
+ await page.locator('#open-feedback').click();await setup([{id:'s3',projectId:'trips',projectName:'Trips',platform:'android',state:'draft',notes:2,live:false}]);
+ assert((await page.locator('#feedback-drafts').textContent()).includes('Android · 2 notas'));
+ await page.locator('[data-feedback-resume="s3"]').click();assert.deepEqual((await next('operations','feedback.resume')).params,{id:'s3'});
+ assert.deepEqual(errors,[]);
+ console.log('PASS feedback window: project and device setup, live screen, drag to note with screen coordinates, whole-screen note, edits, send to the factory with a refused attempt, a requested web session used from the window, closing reported, drafts');
+}finally{await browser.close()}

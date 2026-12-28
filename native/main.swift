@@ -285,6 +285,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     var attachments: [String: URL] = [:]
     var visualReferences: [String: [String: Any]] = [:]
     var visualWindows: [NSWindow] = []
+    var pendingFeedbackRequests: [[String: Any]] = []
     var hasUnsavedFile = false
     var persistedAgents: [String: String] = [:]
     var persistedRegistry = ""
@@ -467,6 +468,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         if webView === settingsWeb { emitAppearance(); publish(); return }
         pageReady = true
         emitAppearance()
+        deliverPendingFeedbackRequests()
         if CommandLine.arguments.contains("--verify-intelligence") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 8) { self.web.evaluateJavaScript("requestIslandsAI('status')", completionHandler: nil) }
         }
@@ -1410,6 +1412,10 @@ extension AppDelegate {
                 found[name] ?? resolved.split(separator: ":").map { String($0) + "/" + name }.first { FileManager.default.isExecutableFile(atPath: $0) }
             }, environment: { environment }), profiles: { [managedProfiles] in managedProfiles.get() })
             controller.onChange = { [weak self] in DispatchQueue.main.async { self?.publish() } }
+            controller.onFeedbackOpen = { [weak self] body in
+                guard let self else { throw ManagedSessionError(code: "unavailable", message: "Agent Islands is closing.") }
+                return try self.feedbackRequested(body)
+            }
             let server = ControlServer(directory: support.appendingPathComponent("control", isDirectory: true).path, controller: controller)
             try server.start()
             controlServer = server

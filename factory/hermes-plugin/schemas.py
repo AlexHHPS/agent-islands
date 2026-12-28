@@ -1,7 +1,7 @@
 """Tool schemas exposed to the model. None of them takes an identity: that comes from the session."""
 from __future__ import annotations
 
-from .factory_ops import IMPLEMENTERS
+from .factory_ops import FEEDBACK_PLATFORMS, IMPLEMENTERS
 
 _JOB_ID = {"type": "string", "description": "Factory job id, e.g. JOB-12"}
 
@@ -64,4 +64,41 @@ CAPACITY = {
     "parameters": {"type": "object", "properties": {}},
 }
 
-ALL = (PROJECT_LIST, JOB_CREATE, JOB_GET, JOB_CANCEL, ARTIFACT_LIST, JOB_LIST, JOB_REPORT, CAPACITY)
+FEEDBACK_START = {
+    "name": "feedback_start",
+    "description": (
+        "Open a feedback session in Agent Islands on the owner's Mac: the app shows the product (a web page, the "
+        "iOS simulator or the Android emulator) and the owner marks pieces of the screen and writes what to change. "
+        "Use it when the owner wants to give product feedback by looking at the product instead of describing it. "
+        "It returns a session id at once; the owner takes their time. When they send their notes the factory creates "
+        "one job for them: read it later with feedback_status, do not wait. Use project_list first to pick project_id."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "project_id": {"type": "string", "description": "Project id from project_list"},
+            "platform": {"type": "string", "enum": list(FEEDBACK_PLATFORMS),
+                         "description": "Where the owner tries the product"},
+            "url": {"type": "string",
+                    "description": "The page to open: required for web, optional (a deep link) for ios and android"},
+            "device": {"type": "string",
+                       "description": ("Simulator or emulator, by name or id, e.g. iPhone 17. Omit to let the owner "
+                                       "choose in the app.")},
+            "app": {"type": "string",
+                    "description": ("Installed app to launch: bundle id on ios, package name on android. Omit to let "
+                                    "the owner choose in the app.")},
+        },
+        "required": ["project_id", "platform"],
+    },
+}
+FEEDBACK_STATUS = {
+    "name": "feedback_status",
+    "description": ("Where a feedback session stands: open (the owner has not sent it yet), sent (with the job_id that "
+                    "acts on the notes; follow it with job_get or job_report) or closed (the owner left without sending)."),
+    "parameters": {"type": "object",
+                   "properties": {"session_id": {"type": "string", "description": "Session id from feedback_start"}},
+                   "required": ["session_id"]},
+}
+
+ALL = (PROJECT_LIST, JOB_CREATE, JOB_GET, JOB_CANCEL, ARTIFACT_LIST, JOB_LIST, JOB_REPORT, CAPACITY,
+       FEEDBACK_START, FEEDBACK_STATUS)

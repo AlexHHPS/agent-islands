@@ -62,6 +62,19 @@ Each pin's colour and label show its state, and resolved notes offer a before/af
 
 During a recording, **Añadir nota** stores a timestamped note with its frame.
 
+## Give product feedback in a session
+
+Open **Feedback** in the sidebar, choose the factory project and the surface: a web address, an iOS simulator or an Android emulator (optionally with the installed app to open). The product is shown live.
+
+- **Use** sends clicks, scrolling and typing to a web page or an Android emulator. An iOS simulator is used in its own Simulator window; the Feedback window follows it.
+- **Capture** (or holding ⌥ while dragging) marks a piece of the screen. Write the note and press Enter; Esc discards it. *Note the whole screen* comments on everything visible.
+- Notes can be edited or removed in the list on the right, and a general comment can be added before sending.
+- **Send to the factory** creates one job with every note, its crop and the whole screen. The agent finds them in `.factory-input/` in its workspace; they are never committed. The result waits in Results.
+
+The app must already be installed on the simulator or emulator, and a web address must already answer; a session does not build or start the product. A session that is closed without sending stays as a draft and can be resumed. Sessions live in `~/Library/Application Support/Agent Islands/qa/feedback/`; the sign-in state of a web session is kept per project and site.
+
+Local automation can ask the app to open a session with `POST /v1/feedback-sessions` on the factory (`project_id`, `platform` of `web`, `ios` or `android`, and `url` or `device` and `app`), then read `GET /v1/feedback-sessions/<id>` until it names the job.
+
 ## Recipes
 
 Register a small journey using explicit selectors. A minimal example:

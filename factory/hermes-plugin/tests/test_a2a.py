@@ -5,7 +5,9 @@ from conftest import PEER, UNLINKED_PEER
 
 CREATE = {"project_id": "factory-demo", "title": "Add sum", "prompt": "Add sum(a, b) with a test"}
 TOOLS = (("project_list", {}), ("job_create", CREATE), ("job_get", {"job_id": "JOB-1"}), ("job_list", {}),
-         ("job_report", {"job_id": "JOB-1"}), ("capacity", {}))
+         ("job_report", {"job_id": "JOB-1"}), ("capacity", {}),
+         ("feedback_start", {"project_id": "factory-demo", "platform": "ios"}),
+         ("feedback_status", {"session_id": "00000000-0000-4000-8000-000000000001"}))
 
 
 def call(ctx, name, args=None):

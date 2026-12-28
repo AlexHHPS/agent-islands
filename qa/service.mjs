@@ -1,6 +1,7 @@
 import {t,tr,ht,withLanguage,language} from './i18n.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {BrowserSessions} from './browser.mjs';
+import {FeedbackSessions} from './feedback.mjs';
 import {mkdirSync,readFileSync,writeFileSync,existsSync,chmodSync,realpathSync,readdirSync,unlinkSync,statSync,rmSync} from 'node:fs';
 import {join,resolve,dirname,relative,isAbsolute} from 'node:path';
 import {homedir,tmpdir} from 'node:os';
@@ -24,7 +25,7 @@ export class QAService {
  constructor(root=defaultRoot,{chromium,channel}={}){
   mkdirSync(resolve(root),{recursive:true,mode:0o700});this.root=realpathSync(root);chmodSync(this.root,0o700);
   this.db=new DatabaseSync(join(this.root,'qa.sqlite'));this.db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000; CREATE TABLE IF NOT EXISTS records(kind TEXT,id TEXT,value TEXT,updated REAL,PRIMARY KEY(kind,id)); CREATE TABLE IF NOT EXISTS leases(resource TEXT PRIMARY KEY,owner TEXT,expires REAL); PRAGMA user_version=1;');
-  chmodSync(join(this.root,'qa.sqlite'),0o600);this.active=new Map();this.logins=new Map();this.chromium=chromium;this.channel=channel;this.browsers=new BrowserSessions(this);
+  chmodSync(join(this.root,'qa.sqlite'),0o600);this.active=new Map();this.logins=new Map();this.chromium=chromium;this.channel=channel;this.browsers=new BrowserSessions(this);this.feedback=new FeedbackSessions(this);
   for(const run of this.all('run'))if(['running','queued'].includes(run.status))this.put('run',{...run,status:'interrupted',message:t('La ejecución se interrumpió; vuelve a comprobarla.'),finishedAt:now()});
   this.db.prepare('DELETE FROM leases WHERE expires<?').run(now());
  }
@@ -52,7 +53,7 @@ export class QAService {
  }
  release(resource,owner){this.db.prepare('DELETE FROM leases WHERE resource=? AND owner=?').run(resource,owner);return {released:true}}
  environment(id){const env=this.get('environment',id);ensure(env,t('El entorno no está registrado.'));return env}
- async health(){let executable=null,available=false;try{const b=await this.browser();executable=b.executablePath();available=existsSync(executable)}catch{}return {protocolVersion:6,browserSessions:this.browsers.sessions.size,node:process.version,browserAvailable:available,executable,activeRuns:this.active.size,loginWindows:this.logins.size,checkedAt:now()}}
+ async health(){let executable=null,available=false;try{const b=await this.browser();executable=b.executablePath();available=existsSync(executable)}catch{}return {protocolVersion:7,browserSessions:this.browsers.sessions.size,node:process.version,browserAvailable:available,executable,activeRuns:this.active.size,loginWindows:this.logins.size,checkedAt:now()}}
  async install(){
   ensure(!this.installing,t('La instalación ya está en curso.'));this.installing=true;
   const id='chromium';this.put('installation',{id,status:'running',startedAt:now()});
@@ -172,6 +173,7 @@ export class QAService {
    if(method==='environment.save')ensure(v.projectIds.includes(v.projectId),t('El proyecto está fuera del workspace.'));
    if(method==='recipe.save'&&v.id){const previous=this.get('recipe',v.id),owner=previous&&this.get('environment',previous.environmentId);ensure(!owner||v.projectIds.includes(owner.projectId),t('El entorno está fuera del workspace de ejecución.'));}
   }
+  if(method.startsWith('feedback.'))return this.feedback.dispatch(method,v);
   if(method.startsWith('browser.')&&method!=='browser.install')return this.browsers.dispatch(method,v);
   if(method.startsWith('annotation.'))return this.browsers.annotations.dispatch(method,v,'agent');
   if(method==='snapshot')return this.snapshot(v.profileId,v.projectIds);
@@ -197,7 +199,7 @@ export class QAService {
   if(method==='run.get'){const r=this.get('run',v.id);ensure(r&&(!v.profileId||r.profileId===v.profileId),t('Ejecución no disponible.'));return r}
   throw new Error(t('Operación QA desconocida.'));
  }
- async close(){await this.browsers.dispose();for(const id of [...this.logins.keys()])await this.closeLogin(id);for(const [id] of this.active)await this.cancel(id);await Promise.all([...this.active.values()].map(a=>a.promise));this.db.close()}
+ async close(){await this.feedback.dispose();await this.browsers.dispose();for(const id of [...this.logins.keys()])await this.closeLogin(id);for(const [id] of this.active)await this.cancel(id);await Promise.all([...this.active.values()].map(a=>a.promise));this.db.close()}
 }
 
 // Annotation tools carry their own schemas: agents read, acknowledge, resolve and answer user feedback.
@@ -217,7 +219,7 @@ export async function call(root,method,params={}){
 }
 async function ensureServer(root){
  let previous;try{previous=await call(root,'health')}catch{}
- if(previous?.protocolVersion===6)return;
+ if(previous?.protocolVersion===7)return;
  if(previous){
   const state=await call(root,'snapshot');ensure(!previous.activeRuns&&!previous.loginWindows&&!previous.browserSessions&&!state.installations?.some(i=>i.status==='running'),t('El servicio de QA anterior tiene operaciones activas. Termínalas antes de usar el workspace.'));
   await call(root,'shutdown');
@@ -249,12 +251,12 @@ async function main(){
   writeFileSync(join(boot,'pid'),String(process.pid),{mode:0o600});
   const socket=socketPath(root);let service,lastRequest=Date.now();
   let stopping=false;const stop=async()=>{if(stopping)return;stopping=true;try{await service?.close()}catch{}server.close(()=>{rmSync(boot,{recursive:true,force:true});process.exit(0)})};
-  const server=createServer(async(req,res)=>{lastRequest=Date.now();let raw='';req.setEncoding('utf8');req.on('data',d=>{raw+=d;if(raw.length>2e6)req.destroy()});req.on('end',async()=>{try{ensure(req.method==='POST'&&req.url==='/rpc',t('Petición no admitida.'));const {method,params}=JSON.parse(raw);if(method==='shutdown'){ensure(!service.active.size&&!service.logins.size&&!service.browsers.sessions.size,t('Hay operaciones activas.'));res.end(JSON.stringify({result:{stopped:true}}));setImmediate(stop);return}res.end(JSON.stringify({result:await service.dispatch(method,params)}))}catch(e){res.end(JSON.stringify({error:safeError(e)}))}})});
+  const server=createServer(async(req,res)=>{lastRequest=Date.now();let raw='';req.setEncoding('utf8');req.on('data',d=>{raw+=d;if(raw.length>2e6)req.destroy()});req.on('end',async()=>{try{ensure(req.method==='POST'&&req.url==='/rpc',t('Petición no admitida.'));const {method,params}=JSON.parse(raw);if(method==='shutdown'){ensure(!service.active.size&&!service.logins.size&&!service.browsers.sessions.size&&!service.feedback.live.size&&!service.feedback.opening.size,t('Hay operaciones activas.'));res.end(JSON.stringify({result:{stopped:true}}));setImmediate(stop);return}res.end(JSON.stringify({result:await service.dispatch(method,params)}))}catch(e){res.end(JSON.stringify({error:safeError(e)}))}})});
   // Never unlink an active daemon's socket. The bind arbitrates concurrent starters.
   try{await call(root,'health');return}catch{}
   if(existsSync(socket))try{unlinkSync(socket)}catch{}
   server.once('error',()=>{rmSync(boot,{recursive:true,force:true});process.exit(1)});server.listen(socket,()=>{chmodSync(socket,0o600);service=new QAService(root)});
-  setInterval(()=>{if(service&&!service.installing&&!service.active.size&&!service.logins.size&&!service.browsers.sessions.size&&Date.now()-lastRequest>15*60*1000)stop()},60000).unref();
+  setInterval(()=>{if(service&&!service.installing&&!service.active.size&&!service.logins.size&&!service.browsers.sessions.size&&!service.feedback.live.size&&!service.feedback.opening.size&&Date.now()-lastRequest>15*60*1000)stop()},60000).unref();
   for(const signal of ['SIGTERM','SIGINT'])process.on(signal,stop);return;
  }
  if(argv.includes('--mcp')){

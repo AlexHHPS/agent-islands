@@ -11,8 +11,8 @@ extension AppDelegate {
         let token = (try? String(contentsOf: support.appendingPathComponent("factory/token"), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !token.isEmpty else { finish(["error": L("La fábrica no está instalada en este Mac."), "unavailable": true]); return }
         if method == "pickFolder" { factoryPickFolder(finish); return }
-        let forProject = ["addProject", "removeProject"].contains(method)
-        guard method == "list" || forProject || job.range(of: "^JOB-[1-9][0-9]{0,15}$", options: .regularExpression) != nil else { finish(["error": L("Ese trabajo no existe.")]); return }
+        let forProject = ["addProject", "removeProject"].contains(method), forFeedback = ["feedback", "feedbackClose"].contains(method)
+        guard method == "list" || forProject || forFeedback || job.range(of: "^JOB-[1-9][0-9]{0,15}$", options: .regularExpression) != nil else { finish(["error": L("Ese trabajo no existe.")]); return }
         var payload: Data?
         let calls: [(String, String)]
         switch method {
@@ -24,6 +24,12 @@ extension AppDelegate {
             var fields: [String: Any] = ["repo": body["repo"] as? String ?? "", "test": body["test"] as? String ?? ""]
             if let name = body["name"] as? String, !name.trimmingCharacters(in: .whitespaces).isEmpty { fields["name"] = name }
             payload = try? JSONSerialization.data(withJSONObject: fields); calls = [("POST", "/v1/projects")]
+        case "feedback":
+            guard let fields = factoryFeedbackPayload(body) else { finish(["error": L("La sesión de feedback no está disponible.")]); return }
+            payload = fields; calls = [("POST", "/v1/feedback")]
+        case "feedbackClose":
+            guard let session = body["session"] as? String, UUID(uuidString: session) != nil else { finish(["error": L("La sesión de feedback no está disponible.")]); return }
+            calls = [("POST", "/v1/feedback-sessions/" + session.lowercased() + "/close")]
         case "removeProject":
             guard !project.isEmpty, let id = project.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { finish(["error": L("Ese proyecto no existe.")]); return }
             calls = [("DELETE", "/v1/projects/" + id)]
