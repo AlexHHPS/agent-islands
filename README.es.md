@@ -27,6 +27,7 @@ Abre **Feedback**, elige un proyecto y prueba el producto dentro de Agent Island
 - **Úsalo y márcalo con un solo gesto.** Un clic va al producto. Mantén **Control** y el cursor pasa a ser una cruz: arrastra para capturar un trozo de pantalla o haz clic para capturarla entera.
 - **Web, iOS y Android.** Las páginas web y los emuladores de Android se usan desde la ventana; los simuladores de iOS también si instalas [AXe](https://github.com/cameroncooke/AXe).
 - **Elige cómo trabaja la fábrica.** *En vivo* envía cada nota al agente en cuanto la guardas y muestra en la nota su estado y la respuesta. *Por rondas* te deja reunir notas y enviarlas cuando quieras; cada ronda parte del resultado de la anterior.
+- **Elige quién hace los cambios.** La sesión empieza con el agente y el perfil del proyecto; puedes elegir otro de los que el proyecto permite, y se recuerda para ese proyecto.
 - **Pídelo desde tu asistente.** La API local de la fábrica y su plugin de Hermes pueden abrir una sesión en tu Mac y seguirla hasta el resultado.
 
 <img src="docs/assets/feedback-modes-es.png" alt="Inicio de una sesión de feedback con proyecto, Web, iOS o Android y la elección entre En vivo y Por rondas." width="420">

@@ -3,7 +3,7 @@ import {createHash,timingSafeEqual} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {parseJobKey,attemptDir} from './store.mjs';
-import {validateJobBody} from './validate.mjs';
+import {validateJobBody,resolveExecution} from './validate.mjs';
 import {isSafeArtifactPath} from './artifacts.mjs';
 import {TERMINAL_STATES,ACTIVE_STATES} from './states.mjs';
 import {readUsage,budget,claudeWindows} from '../night/usage.mjs';
@@ -137,8 +137,16 @@ export function createApi({store,runner,control,config,projects,principals=()=>[
    if(!text(s?.channel,40)||!text(s.source_message_id,200)||!text(s.principal,200))return [400,invalid('source.channel, source.source_message_id and source.principal are required.')];
    if(!((s.principal==='owner'||named.includes(s.principal))&&store.hasPrincipal(s.principal)))return [400,invalid('The principal is not registered.')];
    if(!control.connected)throw new HttpError(409,'app_unavailable','Agent Islands is not open on this Mac, so nobody can start the session.');
+   // Whoever asks may say who should do the work; the owner sees it chosen in the window and can change it.
+   let who={};
+   if(body.execution!==undefined&&body.execution!==null){
+    if(typeof body.execution!=='object'||Array.isArray(body.execution))return [400,invalid('execution must be an object.')];
+    const resolved=resolveExecution(project,body.execution,{harnesses:control.harnesses,profiles:control.profiles});
+    if(resolved.error)return [400,resolved];
+    who={implementer:resolved.implementer,...(resolved.profile?{profile:resolved.profile}:{})};
+   }
    const id=randomUUID(),target={url:body.url||null,device:body.device||null,app:body.app||null};
-   try{await control.request('feedback.open',{requestId:id,projectId:project.id,projectName:project.name,platform:body.platform,...target,...(body.mode?{mode:body.mode}:{})},10000)}
+   try{await control.request('feedback.open',{requestId:id,projectId:project.id,projectName:project.name,platform:body.platform,...target,...(body.mode?{mode:body.mode}:{}),...who},10000)}
    catch(error){throw new HttpError(409,'app_unavailable','Agent Islands could not open the feedback session: '+String(error.message).slice(0,200))}
    return [201,{session:store.createFeedbackSession({id,project_id:project.id,platform:body.platform,target,source:{channel:s.channel,source_message_id:s.source_message_id,principal:s.principal}})}];
   }],

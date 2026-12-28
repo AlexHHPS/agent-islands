@@ -91,6 +91,12 @@ FEEDBACK_START = {
                      "description": ("How the factory works on the notes: rounds (the owner gathers notes and sends "
                                      "them, each send a job that starts from the last) or live (each note reaches "
                                      "the agent at once, one job for the session). Omit to let the owner choose.")},
+            "implementer": {"type": "string", "enum": list(IMPLEMENTERS),
+                            "description": ("Agent harness that makes the changes. The owner sees it chosen in the "
+                                            "app and can change it. Omit for the project's default.")},
+            "profile": {"type": "string",
+                        "description": ("Which Agent Islands profile (account) makes the changes, e.g. claude-work; "
+                                        "it must belong to the implementer's harness. Omit for the project's default.")},
         },
         "required": ["project_id", "platform"],
     },

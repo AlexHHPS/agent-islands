@@ -263,7 +263,7 @@ export class FeedbackSessions{
  }
  async open(v){
   const projectId=clean(v.projectId,200);check(projectId,t('Elige el proyecto del feedback.'));this.admit();
-  const record={id:randomUUID(),schemaVersion:1,projectId,projectName:clean(v.projectName,200)||projectId,platform:v.platform,target:this.target(v),requestId:clean(v.requestId,80)||null,mode:v.mode==='live'?'live':'rounds',round:0,rounds:[],state:'open',items:[],counter:0,createdAt:stamp()};
+  const record={id:randomUUID(),schemaVersion:1,projectId,projectName:clean(v.projectName,200)||projectId,platform:v.platform,target:this.target(v),requestId:clean(v.requestId,80)||null,mode:v.mode==='live'?'live':'rounds',implementer:clean(v.implementer,40)||null,profile:clean(v.profile,80)||null,round:0,rounds:[],state:'open',items:[],counter:0,createdAt:stamp()};
   this.save(record);this.start(record,()=>{this.service.remove('feedback',record.id);rmSync(this.directory(record.id),{recursive:true,force:true})});
   return this.settle(record.id);
  }

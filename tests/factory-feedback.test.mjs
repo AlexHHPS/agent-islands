@@ -76,5 +76,14 @@ try{
  const second=await api('POST','/v1/feedback-sessions',{project_id:'factory-demo',platform:'web',url:'https://trips.example/app',source:{...source,source_message_id:'msg-2'}});
  assert.equal((await api('POST','/v1/feedback-sessions/'+second.body.session.id+'/close')).body.session.state,'closed');
  assert.equal((await send(feedbackFolder(),{session_id:second.body.session.id})).status,409);
+ // Who makes the changes: whoever asks may name the agent, the app is told, and the job runs on the one the session was sent with.
+ for(const [execution,expected] of [['codex',/must be an object/],[{implementer:'pi'},/not available/],[{implementer:'codex',profile:'codex-work'},/profile is not available/]]){
+  const refused=await api('POST','/v1/feedback-sessions',{project_id:'factory-demo',platform:'ios',execution,source:{...source,source_message_id:'msg-3'}});assert.equal(refused.status,400);assert.match(refused.body.error.message,expected);
+ }
+ const named=await api('POST','/v1/feedback-sessions',{project_id:'factory-demo',platform:'ios',execution:{implementer:'codex'},source:{...source,source_message_id:'msg-4'}});
+ assert.equal(named.status,201);assert.deepEqual((({implementer,profile})=>[implementer,profile])(fake.requests.filter(r=>r.op==='feedback.open').at(-1)),['codex',undefined]);
+ const byCodex=await send(feedbackFolder(),{session_id:named.body.session.id,execution:{implementer:'codex'}});assert.equal(byCodex.status,201);
+ assert.equal((await waitFor(()=>fake.requests.find(r=>r.op==='session.start'&&r.jobId===byCodex.body.job.id),'the codex session')).harness,'codex');
+ await waitFor(async()=>(await api('GET','/v1/jobs/'+byCodex.body.job.id)).body.job.state==='ready_for_review','the codex job to finish');
  console.log('PASS factory feedback: checked folder, one job per session, notes in the prompt, images in the workspace and never committed, sessions asked through the app, result announced to whoever asked');
 }finally{if(factory)await stopFactory(factory);if(fake)await fake.close();rmSync(root,{recursive:true,force:true})}

@@ -11,12 +11,14 @@ extension AppDelegate {
         let token = (try? String(contentsOf: support.appendingPathComponent("factory/token"), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !token.isEmpty else { finish(["error": L("La fábrica no está instalada en este Mac."), "unavailable": true]); return }
         if method == "pickFolder" { factoryPickFolder(finish); return }
-        let forProject = ["addProject", "removeProject"].contains(method), forFeedback = ["feedback", "feedbackClose", "feedbackProgress", "feedbackFinish"].contains(method)
+        let forProject = ["addProject", "removeProject"].contains(method), forFeedback = ["feedback", "feedbackOptions", "feedbackClose", "feedbackProgress", "feedbackFinish"].contains(method)
         guard method == "list" || forProject || forFeedback || job.range(of: "^JOB-[1-9][0-9]{0,15}$", options: .regularExpression) != nil else { finish(["error": L("Ese trabajo no existe.")]); return }
         var payload: Data?
         let calls: [(String, String)]
         switch method {
         case "list": calls = [("GET", "/v1/jobs"), ("GET", "/v1/projects")]
+        // What a feedback session can choose from: the projects, and the harnesses and profiles that can run now.
+        case "feedbackOptions": calls = [("GET", "/v1/projects"), ("GET", "/v1/health")]
         case "summary": calls = [("GET", "/v1/jobs/\(job)/artifacts?path=summary.md")]
         case "evidence": calls = []
         case "accept", "dismiss": calls = [("POST", "/v1/jobs/\(job)/\(method)")]

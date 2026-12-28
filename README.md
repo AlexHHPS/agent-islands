@@ -27,6 +27,7 @@ Open **Feedback**, pick a project and try the product inside Agent Islands: a we
 - **Use it and mark it in one gesture.** A click goes to the product. Hold **Control** and the pointer becomes a crosshair: drag to capture a piece of the screen, or click to capture all of it.
 - **Web, iOS and Android.** Web pages and Android emulators are used from the window; iOS simulators too once [AXe](https://github.com/cameroncooke/AXe) is installed.
 - **Choose how the factory works.** *Live* sends each note to the agent as you save it, and shows its state and answer on the note. *In rounds* lets you gather notes and send them when you like; each round starts from the result of the one before.
+- **Choose who makes the changes.** The session starts on the project's own agent and profile; pick another one the project allows, and it is remembered for that project.
 - **Ask for it from your assistant.** The factory's local API and its Hermes plugin can open a session on your Mac and follow it to its result.
 
 <img src="docs/assets/feedback-modes.png" alt="Feedback session setup with project, Web, iOS or Android, and the choice between Live and In rounds." width="420">
