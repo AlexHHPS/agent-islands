@@ -15,9 +15,25 @@
 - **Act on decisions as they come up.** Pulse surfaces blocked goals and pending questions or approvals. Review the right agent in one click, or continue an eligible session after its turn ends.
 - **Pick up where you left off.** A dated checkpoint records product progress, what changed and the next step. Refresh it when new activity is recorded.
 
-## Turn feedback into release evidence
+## Give feedback by looking at the product
 
-Open the product alongside an agent. Point to a component or record a flow, then attach it to your request. Run QA against a registered environment and keep screenshots and results with the revision when configured. [Browser and QA guide](docs/QA.md)
+Open **Feedback**, pick a project and try the product inside Agent Islands: a web page, an iOS simulator or an Android emulator. Mark a piece of the screen, write what you would change, and the local factory turns your notes into work you accept or dismiss in Results. [Feedback guide](docs/QA.md#give-product-feedback-in-a-session)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/feedback-live-dark.png">
+  <img src="docs/assets/feedback-live-light.png" alt="Live feedback session on an iOS app: three notes beside the screen, the first one done with the agent's answer, the second being worked on and the third queued." width="100%">
+</picture>
+
+- **Use it and mark it in one gesture.** A click goes to the product. Hold **Control** and the pointer becomes a crosshair: drag to capture a piece of the screen, or click to capture all of it.
+- **Web, iOS and Android.** Web pages and Android emulators are used from the window; iOS simulators too once [AXe](https://github.com/cameroncooke/AXe) is installed.
+- **Choose how the factory works.** *Live* sends each note to the agent as you save it, and shows its state and answer on the note. *In rounds* lets you gather notes and send them when you like; each round starts from the result of the one before.
+- **Ask for it from your assistant.** The factory's local API and its Hermes plugin can open a session on your Mac and follow it to its result.
+
+<img src="docs/assets/feedback-modes.png" alt="Feedback session setup with project, Web, iOS or Android, and the choice between Live and In rounds." width="420">
+
+## Point at it in the browser and keep the evidence
+
+Working with one agent in its terminal? Open the product alongside it. Point to a component or record a flow, then attach it to your request. Run QA against a registered environment and keep screenshots and results with the revision when configured. [Browser and QA guide](docs/QA.md)
 
 <img src="docs/assets/browser-reference.png" alt="Customer portal open beside the agent terminal and a draft requesting a change to the invitation flow." width="100%">
 
