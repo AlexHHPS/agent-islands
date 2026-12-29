@@ -45,7 +45,7 @@ struct HarnessContext {
     var profile: ManagedProfile? = nil
 }
 
-/// A harness profile as managed sessions use it. `harness` is the profile's own name for it: "claude" or "codex".
+/// A harness profile as managed sessions use it. `harness` is the profile's own name for it: "claude", "codex" or "perplexity".
 struct ManagedProfile {
     let id: String
     let name: String
@@ -64,9 +64,11 @@ let managedProfileHarness = ["claude-code": "claude", "codex": "codex", "perplex
 func profileEnvironment(_ base: [String: String], id: String, harness: String, configRoot: String, defaultProfile: Bool) -> [String: String] {
     var env = base
     // Authentication overrides from the parent terminal must not cross profiles.
-    for key in Array(env.keys) where key.hasPrefix("ANTHROPIC_") || key.hasPrefix("CLAUDE_CODE_") || key.hasPrefix("OPENAI_") || ["CLAUDECODE", "CLAUDE_CONFIG_DIR", "CODEX_HOME"].contains(key) { env.removeValue(forKey: key) }
+    for key in Array(env.keys) where key.hasPrefix("ANTHROPIC_") || key.hasPrefix("CLAUDE_CODE_") || key.hasPrefix("OPENAI_") || ["CLAUDECODE", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "PPLX_HOME", "PERPLEXITY_CLI_CONFIG"].contains(key) { env.removeValue(forKey: key) }
     if harness == "claude", !defaultProfile { env["CLAUDE_CONFIG_DIR"] = configRoot }
     if harness == "codex" { env["CODEX_HOME"] = configRoot }
+    // Perplexity keeps a profile's sign-in, settings and transcripts under PPLX_HOME/.perplexity.
+    if harness == "perplexity", !defaultProfile { env["PPLX_HOME"] = configRoot }
     env["AGENT_ISLANDS_PROFILE"] = id
     return env
 }

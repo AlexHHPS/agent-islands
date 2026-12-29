@@ -9,12 +9,6 @@
   <img src="docs/assets/workspace-light.png" alt="Espacio de trabajo en estilo Cristal con navegación lateral, cuatro terminales y una decisión pendiente en Pulso." width="100%">
 </picture>
 
-## Perplexity for Engineering
-
-**Los créditos de Alex caducan el 2027-01-02. Después NO usar Perplexity sin autorización nueva y explícita de Alex.**
-
-Reserva el [perfil personal de fábrica](docs/perplexity.md) para proyectos de confianza. Mantén `--effort low --timeout 30m` por tarea y configura el límite mensual de gasto en la web de Perplexity.
-
 ## Qué puedes hacer
 
 - **Organiza tus proyectos y sus agentes.** Agrupa repositorios en workspaces, guarda vistas con las terminales prioritarias y retoma conversaciones en su carpeta original. Usa perfiles separados para el trabajo y la cuenta personal.

@@ -1,6 +1,10 @@
 #!/usr/bin/env node
 const assert=require('node:assert/strict');
-assert.deepEqual(process.argv.slice(2),['computer','exec','--json','--usage','--effort','low','--timeout','30m']);
+const args=process.argv.slice(2),resume=args.indexOf('--resume');
+assert.deepEqual(args.slice(0,9),['computer','exec','--json','--usage','--on-interaction','deny','--no-save-assets','--timeout',process.env.AI_PERPLEXITY_TIMEOUT||'1h']);
+const real=require('node:fs').realpathSync;
+if(resume<0)assert.deepEqual([...args.slice(9,12),real(args[12]),...args.slice(13)],['--device','here','-C',real(process.cwd()),'--no-project']);
+else assert.deepEqual(args.slice(9),['--resume','00000000-0000-4000-8000-000000000001']);
 const prompt=require('node:fs').readFileSync(0,'utf8');
 let seq=0;
 function emit(type,data){console.log(JSON.stringify({schema_version:1,seq:++seq,type,...data}))}
@@ -10,13 +14,13 @@ if(/^\d+$/.test(prompt)){
 }else{
   const turn_key='t1',item={kind:'step',id:'s1',tool_name:'read',title:'Read README'};
   process.on('SIGINT',()=>{emit('turn.cancelled',{turn_key,by:'exec'});process.exit(130)});
-  emit('session.started',{thread_id:'00000000-0000-4000-8000-000000000001',target:'here',resumed:false});
+  emit('session.started',{thread_id:'00000000-0000-4000-8000-000000000001',target:resume<0?'here':null,resumed:resume>=0});
   emit('turn.started',{turn_key});
   emit('item.started',{turn_key,item:{...item,status:'running'}});
   if(prompt==='wait')setInterval(()=>{},1000);
   else{
     emit('item.completed',{turn_key,item:{...item,status:'completed'}});
-    emit('item.completed',{turn_key,item:{id:'a1',kind:'answer_markdown',markdown:'done: '+prompt}});
+    emit('item.completed',{turn_key,item:{id:'a1',kind:'answer_markdown',markdown:prompt==='home'?String(process.env.PPLX_HOME):(resume<0?'done: ':'resumed: ')+prompt}});
     emit('turn.completed',{turn_key,status:'completed'});
     emit('turn.usage',{turn_key,credits:42.5,turn_credits:12,estimated:true,stable:true,reads:3});
   }

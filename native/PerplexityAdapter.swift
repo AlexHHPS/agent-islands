@@ -1,7 +1,16 @@
 import Foundation
 
+/// Perplexity Computer driven through `perplexity computer exec --json` (NDJSON on stdout, the prompt on stdin).
+///
+/// One process per turn. The first turn starts a session on this device in the job's folder; every later turn
+/// continues it with `--resume` and the session id from `session.started`, so the agent keeps its context.
+/// The agent runs in Perplexity's cloud and its tools run here as the current user: the CLI takes no tool list
+/// and `-C` does not confine it, so `allowedTools` cannot be enforced. Requests for approval are declined
+/// (`--on-interaction deny`) and the turn goes on. There is no credit cap per turn: `--timeout` bounds the time,
+/// and `turn.usage` reports the credits once the turn ends. Model and effort come from the profile's own
+/// `config.toml` (`defaults.model`, `defaults.effort`).
 final class PerplexityAdapter: HarnessAdapter {
-    let capabilities = HarnessCapabilities(supportsResume: false, supportsInterrupt: true, supportsInteractiveApproval: false, supportsStructuredUsage: true, supportsAttachments: false)
+    let capabilities = HarnessCapabilities(supportsResume: true, supportsInterrupt: true, supportsInteractiveApproval: false, supportsStructuredUsage: true, supportsAttachments: false)
     var onEvent: ((String, [String: Any]) -> Void)?
     private let context: HarnessContext, executable: String, environment: [String: String]
     private let lock = NSLock()
@@ -9,10 +18,11 @@ final class PerplexityAdapter: HarnessAdapter {
     private var usage: [String: Any]?
     private var process: ManagedProcess?
     private var interruptRequested = false
-    private var lastText = "", announced: Set<String> = [], stderrTail = ""
+    private var lastText = "", announced: Set<String> = [], stderrTail = "", failure: String?
 
     init(context: HarnessContext, executable: String, environment: [String: String]) {
         self.context = context; self.executable = executable; self.environment = environment
+        sessionId = context.providerSessionId
     }
 
     var providerSessionId: String? { lock.lock(); defer { lock.unlock() }; return sessionId }
@@ -22,9 +32,12 @@ final class PerplexityAdapter: HarnessAdapter {
     func send(prompt: String) throws { try runTurn(prompt) }
 
     func resume(providerSessionId: String) throws {
-        throw ManagedSessionError(code: "not_resumable", message: "Perplexity requires a new session to set effort.")
+        lock.lock(); defer { lock.unlock() }
+        guard process == nil else { throw ManagedSessionError(code: "busy", message: "The session is still working on a turn.") }
+        sessionId = providerSessionId
     }
 
+    /// SIGINT makes the CLI ask the server to stop the turn; the group is terminated if it has not exited 5 s later.
     func interrupt() {
         lock.lock(); let running = process; if running != nil { interruptRequested = true }; lock.unlock()
         guard let running else { return }
@@ -40,14 +53,15 @@ final class PerplexityAdapter: HarnessAdapter {
     private func runTurn(_ prompt: String) throws {
         lock.lock(); defer { lock.unlock() }
         guard process == nil else { throw ManagedSessionError(code: "busy", message: "The session is still working on a turn.") }
-        let effort = environment["AI_PERPLEXITY_EFFORT"] ?? "low"
-        let timeout = environment["AI_PERPLEXITY_TIMEOUT"] ?? "30m"
-        guard ["low", "medium", "high"].contains(effort),
-              timeout.range(of: #"^[1-9][0-9]{0,4}[smh]\z"#, options: .regularExpression) != nil else {
-            throw ManagedSessionError(code: "invalid_request", message: "Perplexity requires low, medium or high effort and a positive timeout such as 30m.")
+        let timeout = environment["AI_PERPLEXITY_TIMEOUT"] ?? "1h"
+        guard timeout.range(of: #"^[1-9][0-9]{0,4}[smh]\z"#, options: .regularExpression) != nil else {
+            throw ManagedSessionError(code: "invalid_request", message: "AI_PERPLEXITY_TIMEOUT must be a positive duration such as 30m.")
         }
-        let arguments = ["computer", "exec", "--json", "--usage", "--effort", effort, "--timeout", timeout]
-        sessionId = nil; usage = nil
+        var arguments = ["computer", "exec", "--json", "--usage", "--on-interaction", "deny", "--no-save-assets", "--timeout", timeout]
+        // A resumed session keeps its device, folder and model, and takes none of the new-session options.
+        if let sessionId { arguments += ["--resume", sessionId] }
+        else { arguments += ["--device", "here", "-C", context.projectRoot, "--no-project"] }
+        usage = nil; failure = nil
         interruptRequested = false; lastText = ""; announced = []; stderrTail = ""
         process = try ManagedProcess(executable: executable, arguments: arguments, directory: context.projectRoot, environment: environment, input: Data(prompt.utf8),
                                      onLine: { [weak self] in self?.receive($0) }, onStderr: { [weak self] in self?.receiveStderr($0) }, onExit: { [weak self] in self?.finish($0) })
@@ -62,7 +76,7 @@ final class PerplexityAdapter: HarnessAdapter {
         lock.lock()
         var events: [(String, [String: Any])] = []
         switch entry["type"] as? String {
-        case "session.started": sessionId = entry["thread_id"] as? String
+        case "session.started": if let id = entry["thread_id"] as? String { sessionId = id }
         case "turn.usage":
             usage = entry.filter { ["turn_credits", "credits", "estimated", "stable", "error"].contains($0.key) }
         case "item.started", "item.completed":
@@ -78,6 +92,10 @@ final class PerplexityAdapter: HarnessAdapter {
                     let status = item["status"] as? String ?? "unknown"
                     events.append(("command_output", ["toolUseId": id, "text": status, "isError": status == "failed"]))
                 }
+            case "diff":
+                if completed, announced.insert(id).inserted, let path = item["path"] as? String {
+                    events.append(("tool", ["name": "edit", "id": id, "input": ["title": clipped(path)]]))
+                }
             case "answer_markdown", "note", "update":
                 if completed, let text = item["markdown"] as? String {
                     if item["kind"] as? String == "answer_markdown" { lastText = text }
@@ -85,27 +103,40 @@ final class PerplexityAdapter: HarnessAdapter {
                 }
             default: break
             }
-        case "error": stderrTail = entry["error"] as? String ?? stderrTail
+        case "turn.failed":
+            if let error = entry["error"] as? [String: Any] { failure = Self.reason(error["code"] as? String, error["message"] as? String) }
+        case "error": failure = Self.reason(entry["code"] as? String, entry["error"] as? String)
         default: break
         }
         lock.unlock()
         for (type, data) in events { onEvent?(type, data) }
     }
 
+    /// What the owner has to do, by the CLI's error code; the CLI's own text for the others.
+    private static func reason(_ code: String?, _ message: String?) -> String? {
+        switch code {
+        case "sign_in_required", "credentials_rejected": return "Perplexity is not signed in for this profile. Run perplexity login with the profile's PPLX_HOME."
+        case "interaction_required": return "Perplexity stopped to ask for input that a headless turn cannot give. Open the session on the web to answer it."
+        case "not_enabled": return "Perplexity CLI access is not enabled for this account."
+        case "update_required": return "Perplexity CLI update required. Run perplexity update."
+        case "credits_exhausted": return "Perplexity credits exhausted or spending limit reached."
+        default: return message.flatMap { $0.isEmpty ? nil : $0 }
+        }
+    }
+
     private func finish(_ exitCode: Int32) {
         lock.lock()
-        let interrupted = interruptRequested, text = lastText, tail = stderrTail
+        let interrupted = interruptRequested, text = lastText, tail = stderrTail, reported = failure
         var result: [String: Any] = ["status": interrupted ? "interrupted" : exitCode == 0 ? "completed" : "failed", "text": clipped(text), "exitCode": Int(exitCode)]
         result["usage"] = usage
         process = nil; lock.unlock()
         if !interrupted, exitCode != 0 {
-            let reasons: [Int32: String] = [
-                6: "Perplexity CLI access is not enabled for this account.",
-                8: "Perplexity CLI update required.",
-                9: "Perplexity credits exhausted or spending limit reached.",
-                124: "Perplexity timeout. Check the remote session before retrying."
+            let byExit: [Int32: String] = [
+                3: Self.reason("sign_in_required", nil) ?? "", 4: Self.reason("credentials_rejected", nil) ?? "", 5: Self.reason("interaction_required", nil) ?? "",
+                6: Self.reason("not_enabled", nil) ?? "", 7: "Perplexity is temporarily unavailable. Retry later.", 8: Self.reason("update_required", nil) ?? "",
+                9: Self.reason("credits_exhausted", nil) ?? "", 124: "Perplexity timeout. Check the remote session before retrying."
             ]
-            onEvent?("error", ["message": reasons[exitCode] ?? clipped(tail.isEmpty ? "Perplexity exited with code \(exitCode)." : tail, 4000)])
+            onEvent?("error", ["message": byExit[exitCode] ?? clipped(reported ?? (tail.isEmpty ? "Perplexity exited with code \(exitCode)." : tail), 4000)])
         }
         onEvent?("result", result)
     }

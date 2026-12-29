@@ -9,12 +9,6 @@
   <img src="docs/assets/workspace-light.png" alt="Glass workspace with left-hand navigation, four agent terminals and one decision flagged in Pulse." width="100%">
 </picture>
 
-## Perplexity for Engineering
-
-**Alex’s credits expire on 2027-01-02. After that date, DO NOT use Perplexity without new, explicit authorization from Alex.**
-
-Use [the personal factory profile](docs/perplexity.md) only for trusted projects. Keep each task at `--effort low --timeout 30m` and set the account’s monthly spending limit on the Perplexity website.
-
 ## What you can do
 
 - **Keep projects and their agents in view.** Group repositories into workspaces, keep priority terminals in named views, and resume saved conversations in their original directories. Separate profiles keep work and personal accounts organized.

@@ -388,10 +388,17 @@ try{
       assert.equal(data.status,'completed');assert.equal(data.text,'done: sum');
       assert.deepEqual(data.usage,{credits:42.5,turn_credits:12,estimated:true,stable:true});
       assert.deepEqual(c.events.map(e=>e.type),['tool','command_output','message','result']);
+      // A second prompt continues the same Perplexity session, and the profile's own PPLX_HOME reaches the CLI.
+      const first=c.events.at(-1).seq;
+      ok(await c.request('session.send',{sessionId,prompt:'again'}));
+      const second=await resultAfter(c,first);
+      assert.equal(second.data.text,'resumed: again');
+      ok(await c.request('session.send',{sessionId,prompt:'home'}));
+      assert.equal((await resultAfter(c,second.seq)).data.text,root);
     }
     ok(await c.request('session.close',{sessionId}));c.close();
   }
-  console.log('PASS Perplexity profile, stdin, budget flags, tools, turn credits, interrupt and exit codes');
+  console.log('PASS Perplexity profile home, stdin, headless flags, session resume, tools, turn credits, interrupt and exit codes');
   const a=client(),codex=await codexChecks(a);a.close();
   const messages=checkCodexProtocol();
   console.log('PASS codex adapter: app-server thread/turn lifecycle, normalized events, usage, declined approvals, turn/interrupt, group-kill fallback, thread resume, failures; '+messages+' messages match the pinned protocol');
@@ -427,7 +434,7 @@ try{
 
   for(const call of [...lines(join(codexState,'calls.jsonl')),...lines(join(piState,'calls.jsonl')),...lines(join(vibeState,'calls.jsonl')),...lines(join(hermesState,'calls.jsonl'))])assert(!call.args.some(x=>x.includes('dangerously')||x.includes('bypass')));
 
-  for(const settings of [{AI_PERPLEXITY_EFFORT:''},{AI_PERPLEXITY_TIMEOUT:''},{AI_PERPLEXITY_TIMEOUT:'0m'}]){
+  for(const settings of [{AI_PERPLEXITY_TIMEOUT:''},{AI_PERPLEXITY_TIMEOUT:'0m'}]){
     server=await startServer(settings);
     const guardClient=client();
     failsWith(await guardClient.request('session.start',{jobId:'JOB-PX',projectRoot:project,harness:'perplexity',prompt:'sum',allowedTools:['Read']}),'invalid_request');
