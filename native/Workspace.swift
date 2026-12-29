@@ -112,6 +112,15 @@ extension AppDelegate {
                 if fm.fileExists(atPath: path), !profiles.contains(where: { $0.id == id }) { profiles.append(HarnessProfile(id: id, name: (harness == "codex" ? "Codex" : "Claude") + " · " + (suffix == "personal" ? "Personal" : "Trabajo"), harness: harness, executable: executable, configRoot: path)) }
             }
         }
+        // Perplexity keeps each account under its own PPLX_HOME: the home folder by default, ~/.perplexity-personal and ~/.perplexity-work beside it.
+        let home = fm.homeDirectoryForCurrentUser.path
+        if let cli = path.split(separator: ":").map({ String($0) + "/perplexity" }).first(where: { fm.isExecutableFile(atPath: $0) }) {
+            if !profiles.contains(where: { $0.id == "perplexity" }) { profiles.append(HarnessProfile(id: "perplexity", name: "Perplexity", harness: "perplexity", executable: cli, configRoot: home + "/.perplexity", defaultProfile: true)) }
+            for suffix in ["personal", "work"] {
+                let id = "perplexity-" + suffix, root = home + "/.perplexity-" + suffix
+                if fm.fileExists(atPath: root), !profiles.contains(where: { $0.id == id }) { profiles.append(HarnessProfile(id: id, name: "Perplexity · " + (suffix == "personal" ? "Personal" : "Trabajo"), harness: "perplexity", executable: cli, configRoot: root)) }
+            }
+        }
         persistProfiles()
     }
     func persistProfiles() {

@@ -9,7 +9,7 @@ const root=mkdtempSync(join(tmpdir(),'islands-control-'));
 const dir=join(root,'control'),db=join(root,'sessions.sqlite'),state=join(root,'fake'),project=join(root,'factory-demo');
 mkdirSync(state);mkdirSync(project);
 const binary=join(root,'control-server');
-const env={...process.env,AI_CONTROL_DIR:dir,AI_CONTROL_DB:db,AI_CLAUDE_BIN:resolve('tests/fixtures/fake-claude'),FAKE_CLAUDE_STATE:state};
+const env={...process.env,AGENT_ISLANDS_PROFILE:undefined,AI_CONTROL_DIR:dir,AI_CONTROL_DB:db,AI_CLAUDE_BIN:resolve('tests/fixtures/fake-claude'),FAKE_CLAUDE_STATE:state};
 const calls=()=>readFileSync(join(state,'calls.jsonl'),'utf8').trim().split('\n').map(l=>JSON.parse(l));
 const alive=pid=>{try{process.kill(pid,0);return true}catch{return false}};
 
@@ -39,7 +39,7 @@ const failsWith=(reply,code)=>{assert.equal(reply.ok,false,JSON.stringify(reply)
 
 let server;
 try{
-  execFileSync('swiftc',['-swift-version','5','native/ManagedSession.swift','native/CodexAdapter.swift','native/PiAdapter.swift','native/VibeAdapter.swift','native/HermesAdapter.swift','native/Control.swift','tests/ControlServerMain.swift','-o',binary,'-lsqlite3'],{stdio:'pipe'});
+  execFileSync('swiftc',['-swift-version','5','native/ManagedSession.swift','native/CodexAdapter.swift','native/PiAdapter.swift','native/VibeAdapter.swift','native/PerplexityAdapter.swift','native/HermesAdapter.swift','native/Control.swift','tests/ControlServerMain.swift','-o',binary,'-lsqlite3'],{stdio:'pipe'});
   server=await startServer();
   assert.equal(statSync(dir).mode&0o777,0o700,'control directory is private');
   assert.equal(statSync(join(dir,'control.sock')).mode&0o777,0o600,'control socket is private');
@@ -47,7 +47,7 @@ try{
 
   const a=client();
   const health=ok(await a.request('health'));
-  assert.deepEqual(health.harnesses,{'claude-code':'available',codex:'missing',pi:'missing',vibe:'missing',hermes:'missing'});
+  assert.deepEqual(health.harnesses,{'claude-code':'available',codex:'missing',pi:'missing',vibe:'missing',hermes:'missing',perplexity:'missing'});
   assert.equal(health.protocol,1);assert.equal(typeof health.version,'string');assert.equal(health.sessions,0);
   failsWith(await a.request('nope'),'unknown_op');
   const base={jobId:'JOB-1',projectRoot:project,harness:'claude-code',prompt:'add sum',allowedTools:['Read','Bash(git status:*)']};

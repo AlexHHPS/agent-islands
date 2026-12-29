@@ -2,6 +2,13 @@
 
 Changes are grouped by user-visible behavior. Versions before public distribution were local previews.
 
+## 0.20.0 — Perplexity as a factory agent
+
+- A factory job can name `perplexity` as its implementer and run on Perplexity Computer through its official CLI (`perplexity computer exec`). The agent works in the job's worktree on this Mac, later messages continue the same session, and `health` reports it as available or missing like the other agents.
+- Each Perplexity account is a profile: `perplexity` for the one in your home folder, and `perplexity-personal` and `perplexity-work` when `~/.perplexity-personal` or `~/.perplexity-work` exist. A job under a profile runs with that folder as `PPLX_HOME`, so it spends that account's credits.
+- A Perplexity turn reports the credits it used in its result, and a job that fails for lack of credits, a missing sign-in or a required update says which. The CLI has no credit limit for one run and takes no tool list: see [docs/PERPLEXITY.md](docs/PERPLEXITY.md) before allowing it in a project.
+- The feedback window offers Perplexity among the agents that can make the changes, and `job_create` in the Hermes plugin accepts it.
+
 ## 0.19.1 — Choose who works on a feedback session
 
 - Starting a feedback session now asks who makes the changes: the profiles the project allows on the agents that can run now, and the agents that have no profiles. The project's own comes chosen and the last choice is remembered for each project. The session shows it next to the project, and every round of the session runs on it.

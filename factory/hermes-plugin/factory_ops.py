@@ -14,7 +14,7 @@ from urllib.parse import quote
 
 from . import client, identity
 
-IMPLEMENTERS = ("claude-code", "codex", "pi", "vibe", "hermes")
+IMPLEMENTERS = ("claude-code", "codex", "pi", "vibe", "hermes", "perplexity")
 FEEDBACK_PLATFORMS = ("web", "ios", "android")
 FEEDBACK_SESSION_RE = re.compile(r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
 FEEDBACK_OPENED = ("Agent Islands opened the feedback session on the owner's Mac. The owner uses the product and writes "

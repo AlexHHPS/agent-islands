@@ -42,7 +42,7 @@ function feedbackRemember(projectId,target,who){const all=feedbackRemembered();a
 
 function feedbackSetWork(work){feedback.work=work==='live'?'live':'rounds';$$('[name="feedback-work"]').forEach(input=>{input.checked=input.value===feedback.work;input.closest('.fb-work').classList.toggle('selected',input.checked)})}
 // Who does the work: the profiles the project allows on the agents that can run now, and the agents that have none. The project's own comes chosen.
-const feedbackAgents={'claude-code':'Claude Code',codex:'Codex',pi:'Pi',vibe:'Mistral Vibe',hermes:'Hermes'};
+const feedbackAgents={'claude-code':'Claude Code',codex:'Codex',pi:'Pi',vibe:'Mistral Vibe',hermes:'Hermes',perplexity:'Perplexity'};
 const feedbackWhoKey=(implementer,profile)=>implementer?implementer+'|'+(profile||''):'';
 function feedbackWhoList(project){
  if(!project?.harnesses||!feedback.harnesses)return [];

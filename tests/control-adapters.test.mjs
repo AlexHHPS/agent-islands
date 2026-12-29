@@ -12,6 +12,8 @@ const vibeState=join(root,'vibe'),hermesState=join(root,'hermes');
 for(const d of [codexState,piState,vibeState,hermesState,codexHome,project])mkdirSync(d);
 const binary=join(root,'control-server');
 const env={...process.env,AI_CONTROL_DIR:dir,AI_CONTROL_DB:db,AI_CLAUDE_BIN:'',AI_CODEX_BIN:resolve('tests/fixtures/fake-codex'),AI_PI_BIN:resolve('tests/fixtures/fake-pi'),FAKE_CODEX_STATE:codexState,FAKE_PI_STATE:piState,CODEX_HOME:codexHome,
+  AI_PERPLEXITY_BIN:resolve('tests/fixtures/fake-perplexity'),
+  AI_PROFILES:JSON.stringify([{id:'perplexity',name:'Perplexity',harness:'perplexity',executable:resolve('tests/fixtures/fake-perplexity'),configRoot:root}]),
   AI_VIBE_BIN:resolve('tests/fixtures/fake-vibe'),AI_HERMES_BIN:resolve('tests/fixtures/fake-hermes'),FAKE_VIBE_STATE:vibeState,FAKE_HERMES_STATE:hermesState};
 const lines=file=>existsSync(file)?readFileSync(file,'utf8').trim().split('\n').filter(Boolean).map(l=>JSON.parse(l)):[];
 const alive=pid=>{try{process.kill(pid,0);return true}catch{return false}};
@@ -363,11 +365,40 @@ async function resumesAfterRestart(b,{sessionId,provider,lastSeq,jobId}){
 
 let server;
 try{
-  execFileSync('swiftc',['-swift-version','5','native/ManagedSession.swift','native/CodexAdapter.swift','native/PiAdapter.swift','native/VibeAdapter.swift','native/HermesAdapter.swift','native/Control.swift','tests/ControlServerMain.swift','-o',binary,'-lsqlite3'],{stdio:'pipe'});
+  execFileSync('swiftc',['-swift-version','5','native/ManagedSession.swift','native/CodexAdapter.swift','native/PiAdapter.swift','native/VibeAdapter.swift','native/PerplexityAdapter.swift','native/HermesAdapter.swift','native/Control.swift','tests/ControlServerMain.swift','-o',binary,'-lsqlite3'],{stdio:'pipe'});
   server=await startServer();
   const health=ok(await client().request('health'));
-  assert.deepEqual(health.harnesses,{'claude-code':'missing',codex:'available',pi:'available',vibe:'available',hermes:'available'});
+  assert.deepEqual(health.harnesses,{'claude-code':'missing',codex:'available',pi:'available',vibe:'available',hermes:'available',perplexity:'available'});
 
+  for(const [prompt,reason] of [['sum'],['wait'],['6',/not enabled/],['8',/update required/],['9',/spending limit/],['124',/timeout/]]){
+    const c=client();
+    const {sessionId}=ok(await c.request('session.start',{jobId:'JOB-PX',projectRoot:project,harness:'perplexity',profile:'perplexity',prompt,allowedTools:['Read']}));
+    ok(await c.request('session.subscribe',{sessionId,afterSeq:0}));
+    if(prompt==='wait'){
+      await c.until(e=>e.type==='tool');
+      ok(await c.request('session.interrupt',{sessionId}));
+    }
+    const {data}=await resultAfter(c,0);
+    if(reason){
+      assert.equal(data.status,'failed');assert.equal(data.exitCode,Number(prompt));
+      assert.match(c.events.find(e=>e.type==='error').data.message,reason);
+    }else if(prompt==='wait'){
+      assert.equal(data.status,'interrupted');assert.equal(data.exitCode,130);
+    }else{
+      assert.equal(data.status,'completed');assert.equal(data.text,'done: sum');
+      assert.deepEqual(data.usage,{credits:42.5,turn_credits:12,estimated:true,stable:true});
+      assert.deepEqual(c.events.map(e=>e.type),['tool','command_output','message','result']);
+      // A second prompt continues the same Perplexity session, and the profile's own PPLX_HOME reaches the CLI.
+      const first=c.events.at(-1).seq;
+      ok(await c.request('session.send',{sessionId,prompt:'again'}));
+      const second=await resultAfter(c,first);
+      assert.equal(second.data.text,'resumed: again');
+      ok(await c.request('session.send',{sessionId,prompt:'home'}));
+      assert.equal((await resultAfter(c,second.seq)).data.text,root);
+    }
+    ok(await c.request('session.close',{sessionId}));c.close();
+  }
+  console.log('PASS Perplexity profile home, stdin, headless flags, session resume, tools, turn credits, interrupt and exit codes');
   const a=client(),codex=await codexChecks(a);a.close();
   const messages=checkCodexProtocol();
   console.log('PASS codex adapter: app-server thread/turn lifecycle, normalized events, usage, declined approvals, turn/interrupt, group-kill fallback, thread resume, failures; '+messages+' messages match the pinned protocol');
@@ -403,14 +434,22 @@ try{
 
   for(const call of [...lines(join(codexState,'calls.jsonl')),...lines(join(piState,'calls.jsonl')),...lines(join(vibeState,'calls.jsonl')),...lines(join(hermesState,'calls.jsonl'))])assert(!call.args.some(x=>x.includes('dangerously')||x.includes('bypass')));
 
+  for(const settings of [{AI_PERPLEXITY_TIMEOUT:''},{AI_PERPLEXITY_TIMEOUT:'0m'}]){
+    server=await startServer(settings);
+    const guardClient=client();
+    failsWith(await guardClient.request('session.start',{jobId:'JOB-PX',projectRoot:project,harness:'perplexity',prompt:'sum',allowedTools:['Read']}),'invalid_request');
+    guardClient.close();
+    await stopServer(server);server=null;
+  }
+
   // Without the binaries the harnesses are reported missing and refused.
-  server=await startServer({AI_CODEX_BIN:join(root,'absent'),AI_PI_BIN:join(root,'absent'),AI_VIBE_BIN:join(root,'absent'),AI_HERMES_BIN:''});
+  server=await startServer({AI_CODEX_BIN:join(root,'absent'),AI_PI_BIN:join(root,'absent'),AI_VIBE_BIN:join(root,'absent'),AI_HERMES_BIN:'',AI_PERPLEXITY_BIN:''});
   const c=client();
   const missing=ok(await c.request('health')).harnesses;
   assert.equal(missing.pi,'missing');assert.equal(missing.codex,'missing');
   failsWith(await c.request('session.start',{jobId:'JOB-PI',projectRoot:project,harness:'pi',prompt:'x',allowedTools:[]}),'harness_unavailable');
   failsWith(await c.request('session.start',{jobId:'JOB-CX',projectRoot:project,harness:'codex',prompt:'x',allowedTools:[]}),'harness_unavailable');
-  for(const harness of ['vibe','hermes']){assert.equal(missing[harness],'missing');failsWith(await c.request('session.start',{jobId:'JOB-X',projectRoot:project,harness,prompt:'x',allowedTools:['Read']}),'harness_unavailable')}
+  for(const harness of ['vibe','hermes','perplexity']){assert.equal(missing[harness],'missing');failsWith(await c.request('session.start',{jobId:'JOB-X',projectRoot:project,harness,prompt:'x',allowedTools:['Read']}),'harness_unavailable')}
   c.close();
   console.log('PASS missing harnesses: health reports pi, codex, vibe and hermes missing, session.start returns harness_unavailable');
 }finally{

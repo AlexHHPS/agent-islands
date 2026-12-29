@@ -45,13 +45,13 @@ def test_codex_implementer_is_sent(ctx, factory, hermes):
 def test_vibe_and_hermes_implementers_are_offered_and_sent(ctx, factory, hermes):
     hermes.cli_turn()
     offered = ctx.tools["job_create"]["schema"]["parameters"]["properties"]["implementer"]["enum"]
-    assert offered == ["claude-code", "codex", "pi", "vibe", "hermes"]
-    for number, implementer in enumerate(("vibe", "hermes")):
+    assert offered == ["claude-code", "codex", "pi", "vibe", "hermes", "perplexity"]
+    for number, implementer in enumerate(("vibe", "hermes", "perplexity")):
         result = call(ctx, "job_create", {**CREATE, "title": f"Add sum {number}", "implementer": implementer})
         assert result["job"]["implementer"] == implementer
         assert factory.requests[-1]["body"]["execution"] == {"implementer": implementer}
     refused = call(ctx, "job_create", {**CREATE, "implementer": "bash"})
-    assert refused["error"]["message"] == "implementer must be one of claude-code, codex, pi, vibe, hermes."
+    assert refused["error"]["message"] == "implementer must be one of claude-code, codex, pi, vibe, hermes, perplexity."
 
 
 def test_cli_key_is_local_and_distinct_per_request(ctx, factory, hermes):
