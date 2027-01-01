@@ -49,14 +49,18 @@ export function collectReport(workspace,dir){
  const from=join(workspace,REPORT_DIR);
  if(!existsSync(from))return 0;
  let kept=0;
- try{
+ {
   // Only plain files with a known type and a bounded size: a link or a folder is left out.
   if(lstatSync(from).isDirectory())for(const entry of readdirSync(from,{withFileTypes:true})){
    if(kept>=REPORT_MAX_FILES||!entry.isFile()||!REPORT_FILE.test(entry.name)||statSync(join(from,entry.name)).size>REPORT_MAX_BYTES)continue;
    mkdirSync(join(dir,'report'),{recursive:true});
-   copyFileSync(join(from,entry.name),join(dir,'report',entry.name));kept++;
+   const source=join(from,entry.name),target=join(dir,'report',entry.name);
+   copyFileSync(source,target);
+   if(sha256(source)!==sha256(target))throw Error('Report verification failed');
+   kept++;
   }
- }finally{rmSync(from,{recursive:true,force:true})}
+ }
+ rmSync(from,{recursive:true,force:true});
  return kept;
 }
 

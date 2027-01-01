@@ -61,6 +61,7 @@ export class Runner{
   if(!TERMINAL_STATES.includes(this.store.jobRow(jobId).state))this.store.transition(jobId,'cancelled',{reason:CANCELLED});
   inputs();
   await this.closeSession(jobId);
+  if(active?.jobId!==jobId)this.cleanup?.request(jobId);
   return this.store.job(jobId);
  }
 
@@ -84,7 +85,10 @@ export class Runner{
  async closeSession(jobId){
   const attempt=this.store.attempt(jobId),session=attempt&&this.store.session(attempt.id);
   if(!session||!TERMINAL_STATES.includes(this.store.jobRow(jobId).state))return;
-  try{await this.control.request('session.close',{sessionId:session.session_id},CLOSE_TIMEOUT_MS)}
+  try{
+   await this.control.request('session.close',{sessionId:session.session_id},CLOSE_TIMEOUT_MS);
+   this.store.markSessionClosed(session.session_id);
+  }
   catch(error){this.log(`${jobKey(jobId)} session close failed: ${error.message}`)}
  }
 
@@ -97,7 +101,12 @@ export class Runner{
   this.abort=new AbortController();
   this.active={jobId,done:this.drive(jobId,this.abort.signal,resume).finally(()=>this.closeSession(jobId)).finally(()=>{
    // A finished job no longer needs the copy of its input files.
-   const row=this.store.jobRow(jobId);if(row&&TERMINAL_STATES.includes(row.state))for(const name of [row.input_dir,...this.store.jobRounds(jobId).map(r=>r.input_dir)])if(name)dropInput(this.config.home,name);this.active=null;this.abort=null;setImmediate(()=>this.tick())})};
+   const row=this.store.jobRow(jobId);
+   if(row&&TERMINAL_STATES.includes(row.state)){
+    for(const name of [row.input_dir,...this.store.jobRounds(jobId).map(r=>r.input_dir)])if(name)dropInput(this.config.home,name);
+    this.cleanup?.request(jobId);
+   }
+   this.active=null;this.abort=null;setImmediate(()=>this.tick())})};
   return this.active.done;
  }
 
