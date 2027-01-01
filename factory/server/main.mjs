@@ -5,6 +5,7 @@ import {FactoryStore} from './store.mjs';
 import {ControlClient} from './control-client.mjs';
 import {Runner} from './runner.mjs';
 import {createApi} from './http.mjs';
+import {startCleanup} from './cleanup-service.mjs';
 
 const log=message=>console.error(`${new Date().toISOString()} ${message}`);
 const config=loadConfig();
@@ -22,6 +23,7 @@ server.listen(config.port,'127.0.0.1',()=>{
  log(`factory-control ${config.version} listening on 127.0.0.1:${server.address().port}`);
  control.start();
  runner.start();
+ runner.cleanup=startCleanup(config.home,log);
 });
-const shutdown=()=>{runner.stop();control.stop();server.close(()=>process.exit(0))};
+const shutdown=()=>{runner.cleanup?.stop();runner.stop();control.stop();server.close(()=>process.exit(0))};
 process.on('SIGTERM',shutdown).on('SIGINT',shutdown);

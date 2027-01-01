@@ -134,6 +134,7 @@ export class FactoryStore{
  closeLive(jobId,stage=1){this.run('UPDATE jobs SET live_closed=MAX(live_closed,?),updated_at=? WHERE id=?',stage,now(),jobId)}
  /** A live session's agent has ended a turn and is given another: its session counts as running again. */
  reopenSession(sessionId){this.run("UPDATE sessions SET state='running' WHERE session_id=?",sessionId)}
+ markSessionClosed(sessionId){this.run("UPDATE sessions SET state='closed' WHERE session_id=? AND state!='completed'",sessionId)}
 
  notifications(after=0){return this.all('SELECT n.id,n.job_id,n.state,n.channel,n.source_message_id,n.artifact_count,n.created_at FROM notification_outbox n WHERE n.id>? AND n.acked_at IS NULL ORDER BY n.id LIMIT 200',after).map(n=>({...n,job_id:jobKey(n.job_id)}))}
  ackNotification(id){return this.run('UPDATE notification_outbox SET acked_at=COALESCE(acked_at,?) WHERE id=?',now(),id).changes>0}
